@@ -152,53 +152,137 @@ function formatTrendLineClient(etaEntry) {
   return parts.join(' · ');
 }
 
+function computeStatusClient(available, maxCapacity) {
+  if (!Number.isFinite(available) || !Number.isFinite(maxCapacity) || maxCapacity <= 0) {
+    return { status: 'error', percentage: 0 };
+  }
+  const clamped = Math.max(0, Math.min(available, maxCapacity));
+  const percentage = Math.round((clamped / maxCapacity) * 100);
+  if (clamped === 0) {
+    return { status: 'full', percentage: 0 };
+  }
+  if (percentage <= 10) {
+    return { status: 'critical', percentage };
+  }
+  if (percentage <= 50) {
+    return { status: 'moderate', percentage };
+  }
+  return { status: 'available', percentage };
+}
+
+function findPredictedSlotClient(todayOverlay, parkingKey) {
+  const points = Array.isArray(todayOverlay?.points) ? todayOverlay.points : [];
+  if (!points.length) {
+    return null;
+  }
+  const slotGoal = Number.isInteger(todayOverlay.nowSlot15m)
+    ? todayOverlay.nowSlot15m
+    : Math.floor(getParisTimeParts(new Date()).minuteOfDay / 15);
+  let best = null;
+  let bestDist = Infinity;
+  for (const pt of points) {
+    const pData = pt.parkings?.[parkingKey];
+    if (!pData || !Number.isFinite(Number(pData.percentage))) {
+      continue;
+    }
+    const dist = Math.abs((Number.isInteger(pt.slot15m) ? pt.slot15m : 0) - slotGoal);
+    if (dist <= 4 && dist < bestDist) {
+      bestDist = dist;
+      best = pData;
+    }
+  }
+  return best;
+}
+
 function updateParkingDomNodes(payload) {
   const parkings = payload.parkings || {};
   const etaByParking = payload.eta?.byParking || {};
   const isOutageProlonged = Boolean(payload.freshness?.isOutageProlonged);
-  let hasLiveCard = false;
+
+  function resolveDisplayLive(key, rawLive) {
+    if (rawLive && rawLive.status && rawLive.status !== 'error' && !isOutageProlonged) {
+      return {
+        available: rawLive.available,
+        percentage: rawLive.percentage,
+        status: rawLive.status,
+        statusText: rawLive.statusText || 'Disponible',
+        isEstimated: false,
+        name: rawLive.name
+      };
+    }
+    const predicted = findPredictedSlotClient(payload.todayOverlay, key);
+    const maxCap = rawLive?.maxCapacity || payload.parkingsMeta?.[key]?.maxCapacity;
+    if (predicted && Number.isFinite(Number(predicted.available)) && Number.isFinite(maxCap)) {
+      const avail = Math.max(0, Math.min(maxCap, Math.round(Number(predicted.available))));
+      const { status, percentage } = computeStatusClient(avail, maxCap);
+      return {
+        available: avail,
+        percentage,
+        status,
+        statusText: 'Estimation',
+        isEstimated: true,
+        name: rawLive?.name
+      };
+    }
+    return {
+      available: 0,
+      percentage: 0,
+      status: 'error',
+      statusText: 'Indisponible',
+      isEstimated: false,
+      name: rawLive?.name
+    };
+  }
 
   document.querySelectorAll('.parking-card[data-parking-key], .detail-live-card[data-parking-key], .alt-parking-row[data-parking-key]').forEach((card) => {
     const key = card.dataset.parkingKey;
-    const live = parkings[key];
-    if (!live) {
+    const rawLive = parkings[key];
+    if (!rawLive) {
       return;
     }
 
-    const status = (isOutageProlonged || !live.status) ? 'error' : live.status;
-    const statusText = status === 'error' ? 'Indisponible' : (live.statusText || 'Indisponible');
-    if (status !== 'error' && Number.isFinite(live.available)) {
-      hasLiveCard = true;
-    }
+    const display = resolveDisplayLive(key, rawLive);
+    const { status, statusText, isEstimated } = display;
 
-    card.dataset.available = String(live.available ?? 0);
-    card.dataset.percentage = String(live.percentage ?? 0);
+    card.dataset.available = String(display.available ?? 0);
+    card.dataset.percentage = String(display.percentage ?? 0);
     card.dataset.status = status;
-    card.dataset.availabilityTier = getAvailabilityTierClient(status, live.percentage);
+    card.dataset.estimated = isEstimated ? 'true' : 'false';
+    card.dataset.availabilityTier = getAvailabilityTierClient(status, display.percentage);
 
     const availEl = card.querySelector('[data-field="available"]');
     if (availEl) {
-      availEl.textContent = status === 'error' ? '—' : String(live.available);
+      availEl.textContent = status === 'error'
+        ? '—'
+        : (isEstimated ? `~${display.available}` : String(display.available));
     }
 
     const pctEl = card.querySelector('[data-field="percentage"]');
     if (pctEl) {
-      pctEl.textContent = status === 'error' ? '—' : `${live.percentage} %`;
+      pctEl.textContent = status === 'error'
+        ? '—'
+        : (isEstimated ? `~${display.percentage} %` : `${display.percentage} %`);
     }
 
     const progressEl = card.querySelector('[data-field="progress"]');
     if (progressEl) {
-      const displayName = live.name || key;
-      const availLabel = status === 'error' ? 'Indisponible' : `${live.percentage} %`;
+      const displayName = display.name || key;
+      const availLabel = status === 'error'
+        ? 'Indisponible'
+        : (isEstimated ? `~${display.percentage} %` : `${display.percentage} %`);
       progressEl.dataset.status = status;
-      progressEl.value = status === 'error' ? 0 : live.percentage;
+      progressEl.value = status === 'error' ? 0 : display.percentage;
       progressEl.textContent = availLabel;
-      progressEl.setAttribute('aria-label', `Disponibilité ${displayName} : ${availLabel}`);
+      progressEl.setAttribute(
+        'aria-label',
+        `Disponibilité ${isEstimated ? 'estimée ' : ''}${displayName} : ${availLabel}`
+      );
     }
 
     const badge = card.querySelector('.status-badge');
     if (badge) {
       badge.dataset.status = status;
+      badge.dataset.estimated = isEstimated ? 'true' : 'false';
       const txt = badge.querySelector('.status-text');
       if (txt) {
         txt.textContent = statusText;
@@ -218,7 +302,7 @@ function updateParkingDomNodes(payload) {
       trendEl.hidden = !trendText;
     }
 
-    const evLive = live.evLive && Number.isFinite(live.evLive.total) && live.evLive.total > 0 ? live.evLive : null;
+    const evLive = rawLive.evLive && Number.isFinite(rawLive.evLive.total) && rawLive.evLive.total > 0 ? rawLive.evLive : null;
     const evLiveEl = card.querySelector('[data-field="ev-live"]');
     if (evLiveEl) {
       if (evLive) {
@@ -258,19 +342,42 @@ function updateParkingDomNodes(payload) {
 
   // Update total hero KPI on home page (avoid double counting detail/alternative cards)
   const totalEl = document.getElementById('totalAvailableCount');
+  const totalSubEl = document.getElementById('totalSummarySub');
   if (totalEl) {
-    if (isOutageProlonged) {
-      totalEl.textContent = '—';
-    } else {
-      let sum = 0;
-      let anyValid = false;
-      for (const p of Object.values(parkings)) {
-        if (p && p.status !== 'error' && Number.isFinite(p.available)) {
-          sum += p.available;
-          anyValid = true;
+    let sum = 0;
+    let totalCap = 0;
+    let anyLive = false;
+    let anyEstimated = false;
+    for (const [key, raw] of Object.entries(parkings)) {
+      if (!raw) {
+        continue;
+      }
+      totalCap += Number(raw.maxCapacity) || 0;
+      const d = resolveDisplayLive(key, raw);
+      if (d.status !== 'error' && Number.isFinite(d.available)) {
+        sum += d.available;
+        if (d.isEstimated) {
+          anyEstimated = true;
+        } else {
+          anyLive = true;
         }
       }
-      totalEl.textContent = (anyValid || hasLiveCard) ? String(sum) : '—';
+    }
+    if (anyLive) {
+      totalEl.textContent = String(sum);
+      if (totalSubEl && totalCap > 0) {
+        totalSubEl.textContent = `places libres sur ${totalCap}`;
+      }
+    } else if (anyEstimated) {
+      totalEl.textContent = `~${sum}`;
+      if (totalSubEl && totalCap > 0) {
+        totalSubEl.textContent = `places libres estimées sur ${totalCap} (hors temps réel)`;
+      }
+    } else {
+      totalEl.textContent = '—';
+      if (totalSubEl && totalCap > 0) {
+        totalSubEl.textContent = `places libres sur ${totalCap} (temps réel indisponible)`;
+      }
     }
   }
 

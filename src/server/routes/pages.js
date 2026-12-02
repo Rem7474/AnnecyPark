@@ -7,6 +7,7 @@ const {
   getParkingBySlug,
   getTotalCapacity,
   getAvailabilityTier,
+  computeParkingStatus,
   formatEvLiveBadge,
   formatEvLiveDetail
 } = require('../../data/parkings');
@@ -56,15 +57,62 @@ function buildFallbackParkingState(meta) {
   };
 }
 
-function toEffectiveParkingLive(live, freshness) {
+function findPredictedSlotForParking(todayOverlay, parkingKey, targetSlot = null) {
+  const points = Array.isArray(todayOverlay?.points) ? todayOverlay.points : [];
+  if (!points.length) {
+    return null;
+  }
+  const slotGoal = Number.isInteger(targetSlot) ? targetSlot : todayOverlay.nowSlot15m;
+  if (!Number.isInteger(slotGoal)) {
+    return null;
+  }
+  let best = null;
+  let bestDist = Infinity;
+  for (const pt of points) {
+    const pData = pt.parkings?.[parkingKey];
+    if (!pData || !Number.isFinite(Number(pData.percentage))) {
+      continue;
+    }
+    const dist = Math.abs((Number.isInteger(pt.slot15m) ? pt.slot15m : 0) - slotGoal);
+    if (dist <= 4 && dist < bestDist) {
+      bestDist = dist;
+      best = pData;
+    }
+  }
+  return best;
+}
+
+function toEffectiveParkingLive(live, freshness, todayOverlay = null, meta = null, targetSlot = null) {
   if (!live || live.status === 'error' || freshness?.isOutageProlonged) {
+    const predicted = (meta && todayOverlay)
+      ? findPredictedSlotForParking(todayOverlay, meta.key, targetSlot)
+      : null;
+    if (predicted && Number.isFinite(Number(predicted.available))) {
+      const avail = Math.max(0, Math.min(meta.maxCapacity, Math.round(Number(predicted.available))));
+      const { status, percentage } = computeParkingStatus(avail, meta.maxCapacity);
+      return {
+        ...live,
+        available: avail,
+        occupied: Math.max(0, meta.maxCapacity - avail),
+        percentage,
+        status,
+        statusText: 'Estimation',
+        isEstimated: true,
+        stale: true
+      };
+    }
+
     return {
       ...live,
       status: 'error',
-      statusText: 'Indisponible'
+      statusText: 'Indisponible',
+      isEstimated: false
     };
   }
-  return live;
+  return {
+    ...live,
+    isEstimated: false
+  };
 }
 
 function buildClientBootstrapState({
@@ -248,16 +296,24 @@ function createPagesRouter({
       meta,
       live: toEffectiveParkingLive(
         snapshot.parkings[meta.key] || buildFallbackParkingState(meta),
-        freshness
+        freshness,
+        todayOverlay,
+        meta,
+        paris.slot15m
       ),
       eta: eta.byParking[meta.key]
     }));
 
-    const hasLiveTotal = !freshness.isOutageProlonged && cards.some((c) => c.live.status !== 'error');
+    const hasLiveTotal = !freshness.isOutageProlonged && cards.some((c) => c.live.status !== 'error' && !c.live.isEstimated);
+    const hasEstimatedTotal = !hasLiveTotal && cards.some((c) => c.live.status !== 'error' && c.live.isEstimated);
+    const totalSum = cards.reduce((acc, c) => acc + (c.live.status !== 'error' ? c.live.available : 0), 0);
     const totalAvailable = hasLiveTotal
-      ? cards.reduce((acc, c) => acc + (c.live.status !== 'error' ? c.live.available : 0), 0)
-      : '—';
+      ? totalSum
+      : (hasEstimatedTotal ? `~${totalSum}` : '—');
     const totalCapacity = getTotalCapacity();
+    const totalSummarySub = hasEstimatedTotal
+      ? `places libres estimées sur ${totalCapacity} (hors temps réel)`
+      : (hasLiveTotal ? `places libres sur ${totalCapacity}` : `places libres sur ${totalCapacity} (temps réel indisponible)`);
 
     const yesterdayKey = shiftDayKey(paris.dayKey, -1);
     const tomorrowKey = shiftDayKey(paris.dayKey, 1);
@@ -302,6 +358,7 @@ function createPagesRouter({
       cards,
       totalAvailable,
       totalCapacity,
+      totalSummarySub,
       typical,
       eta,
       insights,
@@ -350,7 +407,10 @@ function createPagesRouter({
 
     const live = toEffectiveParkingLive(
       snapshot.parkings[parking.key] || buildFallbackParkingState(parking),
-      freshness
+      freshness,
+      todayOverlay,
+      parking,
+      paris.slot15m
     );
     const parkingEta = eta.byParking[parking.key];
     const parkingTypical = typical.byParking[parking.key];
@@ -362,7 +422,10 @@ function createPagesRouter({
         meta: altMeta,
         live: toEffectiveParkingLive(
           snapshot.parkings[altMeta.key] || buildFallbackParkingState(altMeta),
-          freshness
+          freshness,
+          todayOverlay,
+          altMeta,
+          paris.slot15m
         ),
         eta: eta.byParking[altMeta.key]
       }));

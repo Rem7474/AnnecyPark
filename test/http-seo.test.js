@@ -390,7 +390,7 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
     const outHoliday = new HolidayService({ autoFetch: false });
     const outDb = createDbStore({ sqlitePath: outDbPath, config: outConfig, holidayService: outHoliday });
 
-    // Seed a 3-day-old sample in SQLite
+    // Seed a 3-day-old sample in SQLite (no same-weekday history -> falls back to '—' / Indisponible)
     const threeDaysAgo = new Date(Date.now() - (3 * 24 * 60 * 60 * 1000));
     outDb.persistSnapshot({
       bonlieu: { name: 'Parking Bonlieu', available: 120, occupied: 150, maxCapacity: 270, percentage: 44 },
@@ -428,6 +428,34 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
       assert.ok(html.includes('id="totalAvailableCount">—</strong>'));
       assert.ok(html.includes('data-status="error"'));
       assert.ok(html.includes('Indisponible'));
+
+      // Now seed 7-day-old + 3-day-old samples chronologically so todayOverlay has a prediction -> shows ~available & Estimation
+      outDb.db.exec('DELETE FROM parking_samples');
+      const sevenDaysAgo = new Date(Date.now() - (7 * 24 * 60 * 60 * 1000));
+      outDb.persistSnapshot({
+        bonlieu: { name: 'Parking Bonlieu', available: 120, occupied: 150, maxCapacity: 270, percentage: 44 },
+        courier: { name: 'Parking Courier', available: 200, occupied: 590, maxCapacity: 790, percentage: 25 },
+        hotelDeVille: { name: 'Parking Hôtel de Ville', available: 80, occupied: 470, maxCapacity: 550, percentage: 15 },
+        poste: { name: 'Parking de la Poste', available: 60, occupied: 334, maxCapacity: 394, percentage: 15 },
+        sainteClaire: { name: 'Parking Sainte-Claire', available: 90, occupied: 360, maxCapacity: 450, percentage: 20 }
+      }, sevenDaysAgo);
+      outDb.persistSnapshot({
+        bonlieu: { name: 'Parking Bonlieu', available: 120, occupied: 150, maxCapacity: 270, percentage: 44 },
+        courier: { name: 'Parking Courier', available: 200, occupied: 590, maxCapacity: 790, percentage: 25 },
+        hotelDeVille: { name: 'Parking Hôtel de Ville', available: 80, occupied: 470, maxCapacity: 550, percentage: 15 },
+        poste: { name: 'Parking de la Poste', available: 60, occupied: 334, maxCapacity: 394, percentage: 15 },
+        sainteClaire: { name: 'Parking Sainte-Claire', available: 90, occupied: 360, maxCapacity: 450, percentage: 20 }
+      }, threeDaysAgo);
+      outAnalytics.clearProfileCache();
+
+      const estHomeHtml = await (await fetch(`${outUrl}/`)).text();
+      assert.ok(estHomeHtml.includes('id="totalAvailableCount">~'), 'Expected ~ total on home page');
+      assert.ok(estHomeHtml.includes('Estimation'), 'Expected Estimation badge on home page');
+      assert.ok(estHomeHtml.includes('places libres estimées'), 'Expected estimated label on home page');
+
+      const estDetailHtml = await (await fetch(`${outUrl}/parking/bonlieu`)).text();
+      assert.ok(estDetailHtml.includes('data-estimated="true"'), 'Expected data-estimated="true" on detail page');
+      assert.ok(estDetailHtml.includes('Estimation'), 'Expected Estimation badge on detail page');
     } finally {
       if (outServer) {
         await new Promise((resolve) => outServer.close(resolve));

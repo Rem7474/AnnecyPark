@@ -19,15 +19,16 @@
       data-parking-key="<%= it.parking.key %>"
       data-slug="<%= it.parking.slug %>"
       data-status="<%= it.live.status %>"
+      data-estimated="<%= it.live.isEstimated ? 'true' : 'false' %>"
       data-availability-tier="<%= it.getAvailabilityTier ? it.getAvailabilityTier(it.live.status, it.live.percentage) : it.live.status %>"
     >
       <div class="card-head">
         <div class="kpi-primary">
-          <strong class="kpi-available" data-field="available"><%= it.live.status === 'error' ? '—' : it.live.available %></strong>
-          <span class="kpi-unit">places libres <span class="kpi-cap">sur <%= it.parking.maxCapacity %></span></span>
-          <strong class="kpi-percentage" data-field="percentage"><%= it.live.status === 'error' ? '—' : `${it.live.percentage} %` %></strong>
+          <strong class="kpi-available" data-field="available"><%= it.live.status === 'error' ? '—' : (it.live.isEstimated ? `~${it.live.available}` : it.live.available) %></strong>
+          <span class="kpi-unit"><%= it.live.isEstimated ? 'places libres estimées' : 'places libres' %> <span class="kpi-cap">sur <%= it.parking.maxCapacity %></span></span>
+          <strong class="kpi-percentage" data-field="percentage"><%= it.live.status === 'error' ? '—' : (it.live.isEstimated ? `~${it.live.percentage} %` : `${it.live.percentage} %`) %></strong>
         </div>
-        <span class="status-badge" data-status="<%= it.live.status %>">
+        <span class="status-badge" data-status="<%= it.live.status %>" data-estimated="<%= it.live.isEstimated ? 'true' : 'false' %>">
           <span class="status-glyph" aria-hidden="true"></span>
           <span class="status-text"><%= it.live.statusText %></span>
         </span>
@@ -39,8 +40,8 @@
         data-field="progress"
         value="<%= it.live.status === 'error' ? 0 : it.live.percentage %>"
         max="100"
-        aria-label="Disponibilité <%= it.parking.name %> : <%= it.live.status === 'error' ? 'Indisponible' : `${it.live.percentage} %` %>"
-      ><%= it.live.status === 'error' ? 'Indisponible' : `${it.live.percentage} %` %></progress>
+        aria-label="Disponibilité <%= it.live.isEstimated ? 'estimée ' : '' %><%= it.parking.name %> : <%= it.live.status === 'error' ? 'Indisponible' : (it.live.isEstimated ? `~${it.live.percentage} %` : `${it.live.percentage} %`) %>"
+      ><%= it.live.status === 'error' ? 'Indisponible' : (it.live.isEstimated ? `~${it.live.percentage} %` : `${it.live.percentage} %`) %></progress>
 
       <%
         const detailEvLive = it.live.evLive && it.live.evLive.total > 0 ? it.live.evLive : null;
@@ -257,19 +258,20 @@
     <div class="alt-parking-grid">
       <% it.alternativeCards.forEach((alt) => {
         const altStatus = alt.live.status || 'error';
+        const altEstimated = Boolean(alt.live.isEstimated);
         const altTier = it.getAvailabilityTier ? it.getAvailabilityTier(altStatus, alt.live.percentage) : altStatus;
       %>
-      <article class="alt-parking-row" data-parking-key="<%= alt.meta.key %>" data-status="<%= altStatus %>" data-availability-tier="<%= altTier %>">
+      <article class="alt-parking-row" data-parking-key="<%= alt.meta.key %>" data-status="<%= altStatus %>" data-estimated="<%= altEstimated ? 'true' : 'false' %>" data-availability-tier="<%= altTier %>">
         <div class="alt-parking-head">
           <a class="alt-parking-name" href="/parking/<%= alt.meta.slug %>"><%= alt.meta.name %></a>
-          <span class="status-badge" data-status="<%= altStatus %>">
+          <span class="status-badge" data-status="<%= altStatus %>" data-estimated="<%= altEstimated ? 'true' : 'false' %>">
             <span class="status-glyph" aria-hidden="true"></span>
             <span class="status-text"><%= alt.live.statusText || 'Indisponible' %></span>
           </span>
         </div>
         <p class="alt-parking-metrics">
-          <span data-field="available"><%= altStatus === 'error' ? '—' : alt.live.available %></span> places libres sur <%= alt.meta.maxCapacity %>
-          (<span data-field="percentage"><%= altStatus === 'error' ? '—' : `${alt.live.percentage} %` %></span>)
+          <span data-field="available"><%= altStatus === 'error' ? '—' : (altEstimated ? `~${alt.live.available}` : alt.live.available) %></span> <%= altEstimated ? 'places libres estimées' : 'places libres' %> sur <%= alt.meta.maxCapacity %>
+          (<span data-field="percentage"><%= altStatus === 'error' ? '—' : (altEstimated ? `~${alt.live.percentage} %` : `${alt.live.percentage} %`) %></span>)
         </p>
       </article>
       <% }) %>

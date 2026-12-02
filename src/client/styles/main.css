@@ -684,6 +684,11 @@
     color: var(--status-error-ink);
   }
 
+  .status-badge[data-estimated="true"] {
+    outline: 1px dashed currentColor;
+    outline-offset: -2px;
+  }
+
   .card-kpi-row {
     display: flex;
     align-items: baseline;

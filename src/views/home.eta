@@ -7,7 +7,7 @@
   <div class="summary-strip" aria-label="Synthèse globale du stationnement">
     <div class="summary-metric">
       <strong class="summary-value" id="totalAvailableCount"><%= it.totalAvailable %></strong>
-      <span class="summary-sub">places libres sur <%= it.totalCapacity %></span>
+      <span class="summary-sub" id="totalSummarySub"><%= it.totalSummarySub || `places libres sur ${it.totalCapacity}` %></span>
     </div>
     <div class="summary-context">
       <span class="context-pill" data-holiday="<%= it.holidayContext.isHoliday || it.holidayContext.isPublicHoliday ? '1' : '0' %>"><%= it.holidayContext.contextLabel %></span>

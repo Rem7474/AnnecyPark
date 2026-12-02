@@ -6,6 +6,7 @@
   const evBadgeText = evLive && it.formatEvLiveBadge ? it.formatEvLiveBadge(evLive) : '';
   const status = live.status || 'error';
   const statusText = live.statusText || 'Indisponible';
+  const isEstimated = Boolean(live.isEstimated);
   const availabilityTier = it.getAvailabilityTier ? it.getAvailabilityTier(status, live.percentage) : status;
   const trendParts = [];
   if (eta && eta.trend && (eta.trend.direction === 'filling' || eta.trend.direction === 'emptying') && eta.trend.label) {
@@ -26,6 +27,7 @@
   data-available="<%= live.available %>"
   data-percentage="<%= live.percentage %>"
   data-status="<%= status %>"
+  data-estimated="<%= isEstimated ? 'true' : 'false' %>"
   data-availability-tier="<%= availabilityTier %>"
   data-lat="<%= meta.lat %>"
   data-lng="<%= meta.lng %>"
@@ -37,7 +39,7 @@
       </h3>
       <p class="card-subtitle"><%= meta.zone %> · <%= meta.streetAddress %></p>
     </div>
-    <span class="status-badge" data-status="<%= status %>">
+    <span class="status-badge" data-status="<%= status %>" data-estimated="<%= isEstimated ? 'true' : 'false' %>">
       <span class="status-glyph" aria-hidden="true"></span>
       <span class="status-text"><%= statusText %></span>
     </span>
@@ -45,10 +47,10 @@
 
   <div class="card-kpi-row">
     <div class="kpi-primary">
-      <strong class="kpi-available" data-field="available"><%= status === 'error' ? '—' : live.available %></strong>
-      <span class="kpi-unit">places libres <span class="kpi-cap">sur <%= meta.maxCapacity %></span></span>
+      <strong class="kpi-available" data-field="available"><%= status === 'error' ? '—' : (isEstimated ? `~${live.available}` : live.available) %></strong>
+      <span class="kpi-unit"><%= isEstimated ? 'places libres estimées' : 'places libres' %> <span class="kpi-cap">sur <%= meta.maxCapacity %></span></span>
     </div>
-    <strong class="kpi-percentage" data-field="percentage"><%= status === 'error' ? '—' : `${live.percentage} %` %></strong>
+    <strong class="kpi-percentage" data-field="percentage"><%= status === 'error' ? '—' : (isEstimated ? `~${live.percentage} %` : `${live.percentage} %`) %></strong>
   </div>
 
   <progress
@@ -57,8 +59,8 @@
     data-field="progress"
     value="<%= status === 'error' ? 0 : live.percentage %>"
     max="100"
-    aria-label="Disponibilité <%= meta.name %> : <%= status === 'error' ? 'Indisponible' : `${live.percentage} %` %>"
-  ><%= status === 'error' ? 'Indisponible' : `${live.percentage} %` %></progress>
+    aria-label="Disponibilité <%= isEstimated ? 'estimée ' : '' %><%= meta.name %> : <%= status === 'error' ? 'Indisponible' : (isEstimated ? `~${live.percentage} %` : `${live.percentage} %`) %>"
+  ><%= status === 'error' ? 'Indisponible' : (isEstimated ? `~${live.percentage} %` : `${live.percentage} %`) %></progress>
 
   <p class="card-forecast" data-field="forecast"><%= eta ? eta.summaryText : 'Affluence normale' %></p>
   <p class="card-trend-line" data-field="trend"<% if (!trendText) { %> hidden<% } %>><%= trendText %></p>
