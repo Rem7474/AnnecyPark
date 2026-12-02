@@ -7,7 +7,7 @@ const path = require('node:path');
 const { getConfig } = require('../src/server/config');
 const { HolidayService } = require('../src/server/holidays');
 const { createDbStore } = require('../src/server/db');
-const { createCollector, computeSnapshotFreshness } = require('../src/server/collector');
+const { createCollector, computeSnapshotFreshness, buildParkingAvailabilityUrl } = require('../src/server/collector');
 const { createEvCollector } = require('../src/server/ev-collector');
 const { createAnalytics } = require('../src/server/analytics');
 const { createApp } = require('../src/server/app');
@@ -456,6 +456,23 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
       const estDetailHtml = await (await fetch(`${outUrl}/parking/bonlieu`)).text();
       assert.ok(estDetailHtml.includes('data-estimated="true"'), 'Expected data-estimated="true" on detail page');
       assert.ok(estDetailHtml.includes('Estimation'), 'Expected Estimation badge on detail page');
+
+      // Verify new Grand Annecy instantSystemParkings URL & availablePlaces parsing
+      assert.equal(
+        buildParkingAvailabilityUrl('poi:parking:02'),
+        'https://annecy-mobilites.latitude-cartagene.com/api/interface/grandannecy/realtime/instantSystemParkings/instantsystem-parking%3Apoi%3Aparking%3A02'
+      );
+      const newApiCollector = createCollector({
+        config: outConfig,
+        dbStore: outDb,
+        fetcher: async () => ({
+          ok: true,
+          text: async () => JSON.stringify({ name: 'Bonlieu', id: 'poi:parking:02', capacity: 652, availablePlaces: 128 })
+        })
+      });
+      const liveSnap = await newApiCollector.getLiveSnapshot({ force: true });
+      assert.equal(liveSnap.stale, false);
+      assert.equal(liveSnap.parkings.bonlieu.available, 128);
     } finally {
       if (outServer) {
         await new Promise((resolve) => outServer.close(resolve));

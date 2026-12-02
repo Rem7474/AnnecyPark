@@ -54,7 +54,10 @@ function computeSnapshotFreshness(snapshot, now = new Date()) {
 }
 
 function buildParkingAvailabilityUrl(apiId) {
-  return `https://annecy-mobilites.latitude-cartagene.com/api/availability?type=parking&id=${encodeURIComponent(apiId)}`;
+  const upstreamId = String(apiId).startsWith('instantsystem-parking:')
+    ? String(apiId)
+    : `instantsystem-parking:${apiId}`;
+  return `https://annecy-mobilites.latitude-cartagene.com/api/interface/grandannecy/realtime/instantSystemParkings/${encodeURIComponent(upstreamId)}`;
 }
 
 function buildErrorParkingDto(meta, previousData, parisTimeLabel) {
@@ -141,11 +144,14 @@ function createCollector({ config, dbStore, fetcher = fetch }) {
   async function fetchSingleParking(meta, previousData, parisTimeLabel) {
     try {
       const data = await fetchJsonSafe(buildParkingAvailabilityUrl(meta.apiId));
-      if (!data || !Object.prototype.hasOwnProperty.call(data, 'available') || !Number.isFinite(Number(data.available))) {
+      const rawAvailableVal = data && Object.prototype.hasOwnProperty.call(data, 'availablePlaces')
+        ? data.availablePlaces
+        : data?.available;
+      if (!data || rawAvailableVal === null || rawAvailableVal === undefined || !Number.isFinite(Number(rawAvailableVal))) {
         throw new Error('Invalid API payload');
       }
 
-      const rawAvailable = Math.round(Number(data.available));
+      const rawAvailable = Math.round(Number(rawAvailableVal));
       if (rawAvailable < 0) {
         throw new Error(`Negative available count (${rawAvailable})`);
       }
