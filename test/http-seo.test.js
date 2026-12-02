@@ -134,6 +134,10 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
     assert.ok(html.includes('data-availability-tier="high"'));
     assert.ok(html.includes('data-availability-tier="critical"'));
     assert.ok(html.includes('data-availability-tier="full"'));
+    assert.ok(html.includes('hreflang="fr"'));
+    assert.ok(html.includes('name="geo.region" content="FR-74"'));
+    const homeTitleMatch = /<title>([^<]+)<\/title>/.exec(html);
+    assert.ok(homeTitleMatch && homeTitleMatch[1].length <= 65, `Home title > 65 chars: ${homeTitleMatch?.[1]?.length}`);
   });
 
   it('renders all 5 /parking/:slug detail pages with ParkingFacility JSON-LD and concise meta descriptions', async () => {
@@ -158,6 +162,9 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
 
       const descMatch = /<meta name="description" content="([^"]+)">/.exec(html);
       assert.ok(descMatch && descMatch[1].length <= 160, `Meta description > 160 chars on /parking/${slug}: ${descMatch?.[1]?.length}`);
+      const titleMatch = /<title>([^<]+)<\/title>/.exec(html);
+      assert.ok(titleMatch && titleMatch[1].length <= 65, `Title > 65 chars on /parking/${slug}: ${titleMatch?.[1]?.length}`);
+      assert.ok(html.includes('"hasMap"'), `Missing hasMap in JSON-LD on /parking/${slug}`);
     }
   });
 

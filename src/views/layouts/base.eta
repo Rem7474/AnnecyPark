@@ -11,8 +11,12 @@
   <title><%= it.title %></title>
   <meta name="description" content="<%= it.metaDescription %>">
   <meta name="robots" content="<%= it.robotsDirective || 'index, follow' %>">
+  <meta name="geo.region" content="FR-74">
+  <meta name="geo.placename" content="Annecy">
   <% if (it.canonicalUrl) { %>
   <link rel="canonical" href="<%= it.canonicalUrl %>">
+  <link rel="alternate" hreflang="fr" href="<%= it.canonicalUrl %>">
+  <link rel="alternate" hreflang="x-default" href="<%= it.canonicalUrl %>">
   <% } %>
 
   <meta property="og:type" content="<%= it.ogType || 'website' %>">
@@ -21,6 +25,9 @@
   <meta property="og:description" content="<%= it.metaDescription %>">
   <% if (it.canonicalUrl) { %>
   <meta property="og:url" content="<%= it.canonicalUrl %>">
+  <% } %>
+  <% if (it.snapshot && it.snapshot.timestamp) { %>
+  <meta property="og:updated_time" content="<%= it.snapshot.timestamp %>">
   <% } %>
   <meta property="og:image" content="<%= it.baseUrl %>/og-image.png">
   <meta property="og:image:type" content="image/png">

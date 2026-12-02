@@ -342,7 +342,7 @@ function createPagesRouter({
     });
 
     renderView(res, 'home', {
-      title: "Parkings d'Annecy en temps réel : places disponibles et prévisions | AnnecyPark",
+      title: "Parkings Annecy en temps réel : places libres | AnnecyPark",
       metaDescription: "Consultez en temps réel les places libres dans les parkings d'Annecy (Bonlieu, Courier, Hôtel de Ville, Poste, Sainte-Claire), prévisions et itinéraires.",
       canonicalUrl,
       ogType: 'website',
@@ -453,7 +453,7 @@ function createPagesRouter({
     });
 
     renderView(res, 'parking-detail', {
-      title: `${parking.name} à Annecy : places libres en direct, tarifs et accès | AnnecyPark`,
+      title: `${parking.name} Annecy : places & tarifs | AnnecyPark`,
       metaDescription: `Places libres en direct au ${parking.name} (${parking.streetAddress}, Annecy) : ${parking.maxCapacity} places, gabarit ${String(parking.maxHeightMeters).replace('.', ',')} m, tarifs et itinéraire.`,
       canonicalUrl,
       ogType: 'article',

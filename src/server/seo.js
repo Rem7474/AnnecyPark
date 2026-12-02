@@ -48,12 +48,22 @@ function buildParkingFacilityNode(baseUrl, parking) {
     });
   }
 
+  amenities.push({
+    '@type': 'LocationFeatureSpecification',
+    name: 'Capacité totale',
+    value: parking.totalCapacityOfficial || parking.maxCapacity
+  });
+
   return {
     '@type': 'ParkingFacility',
     '@id': `${url}#parking`,
     name: parking.name,
     description: parking.description,
     url,
+    image: `${baseUrl}/og-image.png`,
+    hasMap: parking.navigation?.googleMaps,
+    priceRange: '€',
+    maximumAttendeeCapacity: parking.totalCapacityOfficial || parking.maxCapacity,
     isAccessibleForFree: false,
     publicAccess: true,
     address: {
@@ -97,6 +107,7 @@ function buildHomeJsonLd({ baseUrl, parkings, faqs }) {
         '@type': 'WebSite',
         '@id': `${baseUrl}/#website`,
         name: 'AnnecyPark',
+        alternateName: 'Parkings Annecy en temps réel',
         url: `${baseUrl}/`,
         inLanguage: 'fr-FR',
         description: 'Disponibilité en temps réel des parkings du centre-ville d’Annecy, prévisions d’affluence et itinéraires.'
@@ -173,15 +184,16 @@ function buildRobotsTxt(baseUrl) {
 function buildSitemapXml({ baseUrl, parkings, lastModIso }) {
   const safeLastMod = lastModIso || new Date().toISOString();
   const urls = [
-    { loc: `${baseUrl}/`, lastmod: safeLastMod },
+    { loc: `${baseUrl}/`, lastmod: safeLastMod, priority: '1.0' },
     ...parkings.map((p) => ({
       loc: `${baseUrl}/parking/${p.slug}`,
-      lastmod: safeLastMod
+      lastmod: safeLastMod,
+      priority: '0.8'
     }))
   ];
 
   const itemsXml = urls
-    .map((entry) => `  <url>\n    <loc>${entry.loc}</loc>\n    <lastmod>${entry.lastmod}</lastmod>\n  </url>`)
+    .map((entry) => `  <url>\n    <loc>${entry.loc}</loc>\n    <lastmod>${entry.lastmod}</lastmod>\n    <priority>${entry.priority}</priority>\n  </url>`)
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${itemsXml}\n</urlset>\n`;
