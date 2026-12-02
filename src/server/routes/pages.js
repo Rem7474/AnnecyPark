@@ -11,6 +11,7 @@ const {
   formatEvLiveDetail
 } = require('../../data/parkings');
 const { attachEvLiveToParkings } = require('../ev-collector');
+const { computeSnapshotFreshness } = require('../collector');
 const { getCurrentTimeSlotId } = require('../analytics');
 const { HOME_FAQS, buildParkingFaqs } = require('../../data/faqs');
 const {
@@ -55,11 +56,23 @@ function buildFallbackParkingState(meta) {
   };
 }
 
+function toEffectiveParkingLive(live, freshness) {
+  if (!live || live.status === 'error' || freshness?.isOutageProlonged) {
+    return {
+      ...live,
+      status: 'error',
+      statusText: 'Indisponible'
+    };
+  }
+  return live;
+}
+
 function buildClientBootstrapState({
   pageType,
   focusedParkingKey = null,
   paris,
   snapshot,
+  freshness = null,
   holidayContext,
   weather = null,
   historyToday,
@@ -94,6 +107,7 @@ function buildClientBootstrapState({
     parisTime: snapshot.parisTime || paris.timeLabel,
     timestamp: snapshot.timestamp,
     stale: Boolean(snapshot.stale),
+    freshness,
     holidayContext,
     weather,
     parkingsMeta,
@@ -218,21 +232,31 @@ function createPagesRouter({
     const now = new Date();
     const paris = getParisParts(now);
     const snapshot = getSnapshotSafe();
+    const freshness = computeSnapshotFreshness(snapshot, now);
     const holidayContext = holidayService.getHolidayInfo(paris.dayKey);
     const weather = weatherService ? weatherService.getCurrentWeather(now) : null;
     const historyToday = analytics.getDayHistory(paris.dayKey);
-    const todayOverlay = analytics.getTodayOverlay(now, snapshot.parkings);
+    const todayOverlay = analytics.getTodayOverlay(
+      now,
+      freshness.isOutageProlonged ? null : snapshot.parkings
+    );
     const typical = analytics.getTypicalStatsAll(paris.hour, paris.weekday);
     const eta = analytics.getEtaFullAll(now);
     const insights = analytics.getInsightsOverview(now);
 
     const cards = PARKINGS_LIST.map((meta) => ({
       meta,
-      live: snapshot.parkings[meta.key] || buildFallbackParkingState(meta),
+      live: toEffectiveParkingLive(
+        snapshot.parkings[meta.key] || buildFallbackParkingState(meta),
+        freshness
+      ),
       eta: eta.byParking[meta.key]
     }));
 
-    const totalAvailable = cards.reduce((acc, c) => acc + (c.live.status !== 'error' ? c.live.available : 0), 0);
+    const hasLiveTotal = !freshness.isOutageProlonged && cards.some((c) => c.live.status !== 'error');
+    const totalAvailable = hasLiveTotal
+      ? cards.reduce((acc, c) => acc + (c.live.status !== 'error' ? c.live.available : 0), 0)
+      : '—';
     const totalCapacity = getTotalCapacity();
 
     const yesterdayKey = shiftDayKey(paris.dayKey, -1);
@@ -252,6 +276,7 @@ function createPagesRouter({
       pageType: 'home',
       paris,
       snapshot,
+      freshness,
       holidayContext,
       weather,
       historyToday,
@@ -271,6 +296,7 @@ function createPagesRouter({
       pageType: 'home',
       paris,
       snapshot,
+      freshness,
       holidayContext,
       weather,
       cards,
@@ -309,16 +335,23 @@ function createPagesRouter({
     const now = new Date();
     const paris = getParisParts(now);
     const snapshot = getSnapshotSafe();
+    const freshness = computeSnapshotFreshness(snapshot, now);
     const holidayContext = holidayService.getHolidayInfo(paris.dayKey);
     const weather = weatherService ? weatherService.getCurrentWeather(now) : null;
     const historyToday = analytics.getDayHistory(paris.dayKey);
-    const todayOverlay = analytics.getTodayOverlay(now, snapshot.parkings);
+    const todayOverlay = analytics.getTodayOverlay(
+      now,
+      freshness.isOutageProlonged ? null : snapshot.parkings
+    );
     const typical = analytics.getTypicalStatsAll(paris.hour, paris.weekday);
     const eta = analytics.getEtaFullAll(now);
     const profile = analytics.getParkingProfile7x24(parking.key);
     const currentSlotId = getCurrentTimeSlotId(paris.hour);
 
-    const live = snapshot.parkings[parking.key] || buildFallbackParkingState(parking);
+    const live = toEffectiveParkingLive(
+      snapshot.parkings[parking.key] || buildFallbackParkingState(parking),
+      freshness
+    );
     const parkingEta = eta.byParking[parking.key];
     const parkingTypical = typical.byParking[parking.key];
 
@@ -327,7 +360,10 @@ function createPagesRouter({
       .filter(Boolean)
       .map((altMeta) => ({
         meta: altMeta,
-        live: snapshot.parkings[altMeta.key] || buildFallbackParkingState(altMeta),
+        live: toEffectiveParkingLive(
+          snapshot.parkings[altMeta.key] || buildFallbackParkingState(altMeta),
+          freshness
+        ),
         eta: eta.byParking[altMeta.key]
       }));
 
@@ -344,6 +380,7 @@ function createPagesRouter({
       focusedParkingKey: parking.key,
       paris,
       snapshot,
+      freshness,
       holidayContext,
       weather,
       historyToday,
@@ -364,6 +401,7 @@ function createPagesRouter({
       paris,
       currentSlotId,
       snapshot,
+      freshness,
       holidayContext,
       weather,
       parking,
@@ -371,6 +409,7 @@ function createPagesRouter({
       parkingEta,
       parkingTypical,
       profile,
+      historyToday,
       todayOverlay,
       alternativeCards,
       allParkings: PARKINGS_LIST,

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { getConfig } = require('../src/server/config');
 const { HolidayService } = require('../src/server/holidays');
 const { createDbStore } = require('../src/server/db');
-const { createCollector } = require('../src/server/collector');
+const { createCollector, computeSnapshotFreshness } = require('../src/server/collector');
 const { createEvCollector } = require('../src/server/ev-collector');
 const { createAnalytics } = require('../src/server/analytics');
 const { createApp } = require('../src/server/app');
@@ -360,5 +360,80 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
     const ogPath = path.join(rootDir, 'public', 'og-image.png');
     assert.ok(fs.existsSync(ogPath), 'public/og-image.png must exist');
     assert.ok(fs.statSync(ogPath).size < 100 * 1024, 'public/og-image.png must be < 100 KB');
+  });
+
+  it('computes prolonged outage freshness and masks multi-day-old counts on SSR', async () => {
+    const oldSnapshot = {
+      timestamp: '2026-04-23T09:57:46Z',
+      parisTime: '11:57:46',
+      stale: true,
+      parkings: {
+        bonlieu: { key: 'bonlieu', status: 'available', available: 120, stale: true },
+        courier: { key: 'courier', status: 'available', available: 200, stale: true },
+        hotelDeVille: { key: 'hotelDeVille', status: 'available', available: 80, stale: true },
+        poste: { key: 'poste', status: 'available', available: 60, stale: true },
+        sainteClaire: { key: 'sainteClaire', status: 'available', available: 90, stale: true }
+      }
+    };
+
+    const freshness = computeSnapshotFreshness(oldSnapshot, new Date('2026-04-26T14:00:00Z'));
+    assert.equal(freshness.state, 'offline');
+    assert.equal(freshness.label, 'Source indisponible');
+    assert.equal(freshness.isOutageProlonged, true);
+    assert.ok(freshness.displayTimeLabel.includes('23 avr.'), `Expected date in label: ${freshness.displayTimeLabel}`);
+    assert.ok(freshness.bannerText.includes('API Annecy Mobilités indisponible'));
+
+    // Also test SSR home page when collector only has a multi-day-old persisted snapshot and upstream fails
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'annecy-outage-'));
+    const outDbPath = path.join(outDir, 'outage.db');
+    const outConfig = getConfig({ sqlitePath: outDbPath, port: 0, nodeEnv: 'production' });
+    const outHoliday = new HolidayService({ autoFetch: false });
+    const outDb = createDbStore({ sqlitePath: outDbPath, config: outConfig, holidayService: outHoliday });
+
+    // Seed a 3-day-old sample in SQLite
+    const threeDaysAgo = new Date(Date.now() - (3 * 24 * 60 * 60 * 1000));
+    outDb.persistSnapshot({
+      bonlieu: { name: 'Parking Bonlieu', available: 120, occupied: 150, maxCapacity: 270, percentage: 44 },
+      courier: { name: 'Parking Courier', available: 200, occupied: 590, maxCapacity: 790, percentage: 25 },
+      hotelDeVille: { name: 'Parking Hôtel de Ville', available: 80, occupied: 470, maxCapacity: 550, percentage: 15 },
+      poste: { name: 'Parking de la Poste', available: 60, occupied: 334, maxCapacity: 394, percentage: 15 },
+      sainteClaire: { name: 'Parking Sainte-Claire', available: 90, occupied: 360, maxCapacity: 450, percentage: 20 }
+    }, threeDaysAgo);
+
+    const outCollector = createCollector({
+      config: outConfig,
+      dbStore: outDb,
+      fetcher: async () => { throw new Error('Upstream 404'); }
+    });
+    outCollector.hydrateFromDb();
+    await outCollector.getLiveSnapshot({ force: true });
+
+    const outAnalytics = createAnalytics({ dbStore: outDb, config: outConfig, holidayService: outHoliday });
+    const outApp = createApp({ config: outConfig, dbStore: outDb, collector: outCollector, analytics: outAnalytics, holidayService: outHoliday });
+
+    let outServer;
+    try {
+      const outUrl = await new Promise((resolve) => {
+        outServer = outApp.listen(0, '127.0.0.1', () => {
+          resolve(`http://127.0.0.1:${outServer.address().port}`);
+        });
+      });
+
+      const res = await fetch(`${outUrl}/`);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.ok(html.includes('id="freshnessPill" data-state="offline"'));
+      assert.ok(html.includes('Source indisponible'));
+      assert.ok(html.includes('id="connectionBanner" role="status" aria-live="polite" data-state="offline">'));
+      assert.ok(html.includes('id="totalAvailableCount">—</strong>'));
+      assert.ok(html.includes('data-status="error"'));
+      assert.ok(html.includes('Indisponible'));
+    } finally {
+      if (outServer) {
+        await new Promise((resolve) => outServer.close(resolve));
+      }
+      outDb.close();
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
   });
 });

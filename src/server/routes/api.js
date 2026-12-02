@@ -4,6 +4,7 @@ const { getParkingByKey, getParkingBySlug } = require('../../data/parkings');
 const { getParisParts, normalizeDayQuery } = require('../time');
 const { cleanupRateLimiter } = require('../middleware');
 const { attachEvLiveToParkings } = require('../ev-collector');
+const { computeSnapshotFreshness } = require('../collector');
 
 function safeTimingEqual(a, b) {
   const bufA = Buffer.from(String(a), 'utf8');
@@ -114,12 +115,16 @@ function createApiRouter({
         evCollector ? evCollector.getSnapshot() : Promise.resolve(null)
       ]);
       const enrichedParkings = attachEvLiveToParkings(snapshot.parkings, evSnapshot?.byParking);
+      const freshness = computeSnapshotFreshness(snapshot, now);
       const holidayContext = holidayService.getHolidayInfo(paris.dayKey);
       const historyToday = analytics.getDayHistory(paris.dayKey);
       const typical = analytics.getTypicalStatsAll(paris.hour, paris.weekday);
       const eta = analytics.getEtaFullAll(now, { timestamp: snapshot.timestamp });
       const weather = weatherService ? weatherService.getCurrentWeather(now) : null;
-      const todayOverlay = analytics.getTodayOverlay(now, enrichedParkings);
+      const todayOverlay = analytics.getTodayOverlay(
+        now,
+        freshness.isOutageProlonged ? null : enrichedParkings
+      );
 
       sendJsonWithEtag(req, res, {
         timestamp: snapshot.timestamp,
@@ -128,6 +133,7 @@ function createApiRouter({
         holidayContext,
         weather,
         stale: snapshot.stale,
+        freshness,
         parkings: enrichedParkings,
         historyToday,
         todayOverlay,

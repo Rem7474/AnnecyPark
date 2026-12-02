@@ -49,7 +49,7 @@ function setupPopoverFocusReturn() {
   });
 }
 
-function updateFreshnessHeader({ state, timeLabel, isoTimestamp, bannerText }) {
+function updateFreshnessHeader({ state, label, timeLabel, isoTimestamp, bannerText }) {
   const pill = document.getElementById('freshnessPill');
   const labelEl = document.getElementById('freshnessLabel');
   const timeEl = document.getElementById('lastUpdateTime');
@@ -60,7 +60,9 @@ function updateFreshnessHeader({ state, timeLabel, isoTimestamp, bannerText }) {
     pill.dataset.state = state;
   }
   if (labelEl) {
-    if (state === 'offline') {
+    if (label) {
+      labelEl.textContent = label;
+    } else if (state === 'offline') {
       labelEl.textContent = 'Hors ligne';
     } else if (state === 'stale') {
       labelEl.textContent = 'Relevé mémorisé';
@@ -75,6 +77,7 @@ function updateFreshnessHeader({ state, timeLabel, isoTimestamp, bannerText }) {
     }
   }
   if (banner && bannerTextEl) {
+    banner.dataset.state = state;
     if (bannerText) {
       bannerTextEl.textContent = bannerText;
       banner.hidden = false;
@@ -152,7 +155,8 @@ function formatTrendLineClient(etaEntry) {
 function updateParkingDomNodes(payload) {
   const parkings = payload.parkings || {};
   const etaByParking = payload.eta?.byParking || {};
-  let totalAvail = 0;
+  const isOutageProlonged = Boolean(payload.freshness?.isOutageProlonged);
+  let hasLiveCard = false;
 
   document.querySelectorAll('.parking-card[data-parking-key], .detail-live-card[data-parking-key], .alt-parking-row[data-parking-key]').forEach((card) => {
     const key = card.dataset.parkingKey;
@@ -161,9 +165,10 @@ function updateParkingDomNodes(payload) {
       return;
     }
 
-    const status = live.status || 'error';
+    const status = (isOutageProlonged || !live.status) ? 'error' : live.status;
+    const statusText = status === 'error' ? 'Indisponible' : (live.statusText || 'Indisponible');
     if (status !== 'error' && Number.isFinite(live.available)) {
-      totalAvail += live.available;
+      hasLiveCard = true;
     }
 
     card.dataset.available = String(live.available ?? 0);
@@ -196,7 +201,7 @@ function updateParkingDomNodes(payload) {
       badge.dataset.status = status;
       const txt = badge.querySelector('.status-text');
       if (txt) {
-        txt.textContent = live.statusText || 'Indisponible';
+        txt.textContent = statusText;
       }
     }
 
@@ -254,13 +259,19 @@ function updateParkingDomNodes(payload) {
   // Update total hero KPI on home page (avoid double counting detail/alternative cards)
   const totalEl = document.getElementById('totalAvailableCount');
   if (totalEl) {
-    let sum = 0;
-    for (const p of Object.values(parkings)) {
-      if (p && p.status !== 'error' && Number.isFinite(p.available)) {
-        sum += p.available;
+    if (isOutageProlonged) {
+      totalEl.textContent = '—';
+    } else {
+      let sum = 0;
+      let anyValid = false;
+      for (const p of Object.values(parkings)) {
+        if (p && p.status !== 'error' && Number.isFinite(p.available)) {
+          sum += p.available;
+          anyValid = true;
+        }
       }
+      totalEl.textContent = (anyValid || hasLiveCard) ? String(sum) : '—';
     }
-    totalEl.textContent = String(sum || totalAvail);
   }
 
   // Update typical comparison cards if present
@@ -429,6 +440,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const showTypicalBand = toggleTypicalEl
       ? toggleTypicalEl.checked
       : Boolean(bootstrap.focusedParkingKey);
+    const hasRealtimePoints = Boolean(currentState.historyToday?.points?.length > 0);
+    const hasOverlayPoints = Boolean(currentState.todayOverlay?.points?.length > 0);
+    const isForecastFallback = !hasRealtimePoints && hasOverlayPoints;
+
+    const realtimeTab = document.getElementById('tab-realtime');
+    if (realtimeTab) {
+      realtimeTab.textContent = isForecastFallback ? 'Aujourd’hui (Prévision)' : 'Aujourd’hui (Temps réel)';
+    }
+    const realtimeNote = document.getElementById('realtimePanelNote');
+    if (realtimeNote) {
+      realtimeNote.textContent = isForecastFallback
+        ? 'API temps réel indisponible — prévision estimée d’après les données passées (hors temps réel). La ligne en pointillés signale le seuil critique à 10 %.'
+        : 'Courbe mesurée depuis minuit. La ligne en pointillés signale le seuil critique à 10 %.';
+    }
+    const detailChartNote = document.getElementById('detailChartModeNote');
+    if (detailChartNote) {
+      detailChartNote.hidden = !isForecastFallback;
+    }
 
     chart.render({
       mode: 'realtime',
@@ -719,11 +748,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const isSwOffline = response.headers.get('X-AnnecyPark-Offline') === '1';
       if (response.status === 304) {
         lastFetchCompletedAt = Date.now();
+        const f = currentState.freshness;
         updateFreshnessHeader({
-          state: currentState.stale ? 'stale' : 'live',
-          timeLabel: currentState.parisTime,
+          state: f?.state || (currentState.stale ? 'stale' : 'live'),
+          label: f?.label,
+          timeLabel: f?.displayTimeLabel || currentState.parisTime,
           isoTimestamp: currentState.timestamp,
-          bannerText: ''
+          bannerText: f?.bannerText ?? ''
         });
         return;
       }
@@ -770,11 +801,20 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       if (isSwOffline) {
+        const displayTime = payload.freshness?.displayTimeLabel || payload.parisTime || '--:--:--';
         updateFreshnessHeader({
           state: 'offline',
-          timeLabel: payload.parisTime,
+          timeLabel: displayTime,
           isoTimestamp: payload.timestamp,
-          bannerText: `Hors ligne — relevé mémorisé de ${payload.parisTime || '--:--:--'}`
+          bannerText: `Hors ligne — relevé mémorisé de ${displayTime}`
+        });
+      } else if (payload.freshness) {
+        updateFreshnessHeader({
+          state: payload.freshness.state,
+          label: payload.freshness.label,
+          timeLabel: payload.freshness.displayTimeLabel,
+          isoTimestamp: payload.timestamp,
+          bannerText: payload.freshness.bannerText
         });
       } else if (payload.stale) {
         updateFreshnessHeader({
@@ -795,12 +835,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (error.name === 'AbortError') {
         return;
       }
+      const displayTime = currentState.freshness?.displayTimeLabel || currentState.parisTime || '--:--:--';
       const offlineMsg = !navigator.onLine
-        ? `Hors ligne — dernier relevé connu de ${currentState.parisTime || '--:--:--'}`
-        : `Connexion instable — relevé affiché de ${currentState.parisTime || '--:--:--'}`;
+        ? `Hors ligne — dernier relevé connu de ${displayTime}`
+        : `Connexion instable — relevé affiché de ${displayTime}`;
       updateFreshnessHeader({
         state: 'offline',
-        timeLabel: currentState.parisTime,
+        timeLabel: displayTime,
         bannerText: offlineMsg
       });
     }

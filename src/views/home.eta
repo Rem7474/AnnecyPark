@@ -62,8 +62,12 @@
   </div>
 
   <div class="tabs-shell" id="analyticsTabs">
+    <%
+      const isForecastFallback = !(it.historyToday && it.historyToday.points && it.historyToday.points.length > 0)
+        && Boolean(it.todayOverlay && it.todayOverlay.points && it.todayOverlay.points.length > 0);
+    %>
     <div class="tablist-scroller" focusgroup="tablist nomemory" role="tablist" aria-label="Modes d’analyse des parkings">
-      <button type="button" role="tab" id="tab-realtime" aria-selected="true" focusgroupstart data-mode="realtime" data-panel="panel-realtime">Aujourd’hui (Temps réel)</button>
+      <button type="button" role="tab" id="tab-realtime" aria-selected="true" focusgroupstart data-mode="realtime" data-panel="panel-realtime"><%= isForecastFallback ? 'Aujourd’hui (Prévision)' : 'Aujourd’hui (Temps réel)' %></button>
       <button type="button" role="tab" id="tab-history" aria-selected="false" data-mode="history" data-panel="panel-history">Historique</button>
       <button type="button" role="tab" id="tab-prediction" aria-selected="false" data-mode="prediction" data-panel="panel-prediction">Prévision</button>
       <button type="button" role="tab" id="tab-comparison" aria-selected="false" data-mode="comparison" data-panel="panel-comparison">Vacances vs Hors vacances</button>
@@ -71,7 +75,7 @@
 
     <div role="tabpanel" id="panel-realtime" aria-labelledby="tab-realtime" tabindex="0">
       <div class="tabpanel-body realtime-panel-head">
-        <p class="panel-note">Courbe mesurée depuis minuit. La ligne en pointillés signale le seuil critique à 10 %.</p>
+        <p class="panel-note" id="realtimePanelNote"><%= isForecastFallback ? 'API temps réel indisponible — prévision estimée d’après les données passées (hors temps réel). La ligne en pointillés signale le seuil critique à 10 %.' : 'Courbe mesurée depuis minuit. La ligne en pointillés signale le seuil critique à 10 %.' %></p>
         <div class="chart-toggles" role="group" aria-label="Options d’affichage de la courbe">
           <label class="checkbox-control" for="toggleNowcastProjection">
             <input type="checkbox" id="toggleNowcastProjection" checked>

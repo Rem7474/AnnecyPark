@@ -117,10 +117,15 @@
   </section>
 
   <section class="analytics-section" aria-labelledby="detailChartHeading">
+    <%
+      const isDetailForecastFallback = !(it.historyToday && it.historyToday.points && it.historyToday.points.length > 0)
+        && Boolean(it.todayOverlay && it.todayOverlay.points && it.todayOverlay.points.length > 0);
+    %>
     <div class="section-head">
-      <h2 id="detailChartHeading">Courbe de remplissage aujourd’hui (<%= it.parking.shortName %>)</h2>
+      <h2 id="detailChartHeading"><%= isDetailForecastFallback ? `Prévision aujourd’hui (${it.parking.shortName})` : `Courbe de remplissage aujourd’hui (${it.parking.shortName})` %></h2>
       <p class="section-meta"><%= it.holidayContext.contextLabel %></p>
     </div>
+    <p class="panel-note" id="detailChartModeNote"<% if (!isDetailForecastFallback) { %> hidden<% } %>>API temps réel indisponible — prévision estimée d’après les données passées (hors temps réel).</p>
 
     <div class="chart-stage" id="chartStage">
       <div class="chart-card" id="chartCard">

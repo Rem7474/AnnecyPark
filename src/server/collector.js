@@ -1,7 +1,57 @@
 const { PARKINGS_LIST, computeParkingStatus } = require('../data/parkings');
-const { getParisParts, getUtcIsoNoMs } = require('./time');
+const { getParisParts, getUtcIsoNoMs, formatFrenchShortDateTime } = require('./time');
 
 const MAX_RESPONSE_BYTES = 65536;
+const PROLONGED_OUTAGE_MINUTES = 60;
+
+function computeSnapshotFreshness(snapshot, now = new Date()) {
+  const parkings = Object.values(snapshot?.parkings || {});
+  const allStale = parkings.length > 0
+    ? parkings.every((p) => !p || p.stale || p.status === 'error')
+    : true;
+  const anyStale = Boolean(snapshot?.stale) || parkings.some((p) => !p || p.stale || p.status === 'error');
+
+  const tsMs = snapshot?.timestamp ? new Date(snapshot.timestamp).getTime() : Number.NaN;
+  const hasTimestamp = Number.isFinite(tsMs);
+  const ageMinutes = hasTimestamp
+    ? Math.max(0, Math.round((now.getTime() - tsMs) / 60000))
+    : null;
+  const isSameParisDay = hasTimestamp
+    ? getParisParts(tsMs).dayKey === getParisParts(now).dayKey
+    : false;
+
+  const isOutageProlonged = Boolean(allStale && (!hasTimestamp || ageMinutes >= PROLONGED_OUTAGE_MINUTES));
+  const displayTimeLabel = !hasTimestamp
+    ? '--:--:--'
+    : (isSameParisDay ? (snapshot.parisTime || getParisParts(tsMs).timeLabel) : formatFrenchShortDateTime(tsMs));
+
+  const state = isOutageProlonged ? 'offline' : (anyStale ? 'stale' : 'live');
+  const label = isOutageProlonged ? 'Source indisponible' : (anyStale ? 'Relevé mémorisé' : 'En direct');
+
+  let bannerText = '';
+  if (anyStale) {
+    if (isOutageProlonged) {
+      bannerText = hasTimestamp
+        ? `API Annecy Mobilités indisponible (dernier relevé : ${displayTimeLabel}) — les places en direct ne sont pas actualisées.`
+        : 'API Annecy Mobilités indisponible — aucune donnée temps réel disponible pour le moment.';
+    } else if (allStale) {
+      bannerText = `Source Annecy Mobilités temporairement indisponible — dernier relevé à ${displayTimeLabel}.`;
+    } else {
+      bannerText = `Source Annecy Mobilités partiellement indisponible — relevé de ${displayTimeLabel}.`;
+    }
+  }
+
+  return {
+    state,
+    label,
+    displayTimeLabel,
+    bannerText,
+    allStale,
+    anyStale,
+    ageMinutes,
+    isOutageProlonged
+  };
+}
 
 function buildParkingAvailabilityUrl(apiId) {
   return `https://annecy-mobilites.latitude-cartagene.com/api/availability?type=parking&id=${encodeURIComponent(apiId)}`;
@@ -276,5 +326,6 @@ function createCollector({ config, dbStore, fetcher = fetch }) {
 
 module.exports = {
   buildParkingAvailabilityUrl,
+  computeSnapshotFreshness,
   createCollector
 };

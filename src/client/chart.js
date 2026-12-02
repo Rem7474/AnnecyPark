@@ -294,7 +294,7 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
     );
   }
 
-  function renderLegend(seriesData) {
+  function renderLegend(seriesData, { isTodayForecastFallback = false, parisNowMinute = null } = {}) {
     if (!legendEl) {
       return;
     }
@@ -338,10 +338,26 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
       }
       const isActive = visibleKeys.has(key);
       const serie = seriesData.find((s) => s.key === key);
-      const lastPt = serie && serie.points.length ? serie.points[serie.points.length - 1] : null;
+      let refPt = null;
+      if (serie && serie.points.length) {
+        if (isTodayForecastFallback && Number.isFinite(parisNowMinute)) {
+          let bestDist = Infinity;
+          for (const pt of serie.points) {
+            const dist = Math.abs(pt.minuteOfDay - parisNowMinute);
+            if (dist < bestDist) {
+              bestDist = dist;
+              refPt = pt;
+            }
+          }
+        } else {
+          refPt = serie.points[serie.points.length - 1];
+        }
+      }
 
       entry.btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-      entry.valSpan.textContent = lastPt ? ` ${lastPt.percentage} %` : '';
+      entry.valSpan.textContent = refPt
+        ? (isTodayForecastFallback ? ` ~${refPt.percentage} %` : ` ${refPt.percentage} %`)
+        : '';
       if (themeChanged) {
         updateLegendSwatch(entry.swatchSvg, getCurveColor(key, dark));
       }
@@ -350,7 +366,7 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
     lastLegendDark = dark;
   }
 
-  function renderInsight(seriesData, { mode, dayKey, context, errorMessage }) {
+  function renderInsight(seriesData, { mode, dayKey, context, errorMessage, isTodayForecastFallback = false }) {
     if (!insightEl) {
       return;
     }
@@ -394,6 +410,8 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
       }
     } else if (mode === 'history') {
       prefixParts.push(`Historique du ${dayKey}`);
+    } else if (isTodayForecastFallback) {
+      prefixParts.push('Aucun relevé temps réel aujourd’hui — prévision habituelle');
     } else {
       prefixParts.push('Aujourd’hui');
     }
@@ -406,9 +424,13 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
     }
   }
 
-  function renderDataTable(points, errorMessage) {
+  function renderDataTable(points, errorMessage, isTodayForecastFallback = false) {
     if (!tableBodyEl) {
       return;
+    }
+    const captionEl = document.getElementById('chartTableCaption');
+    if (captionEl && isTodayForecastFallback) {
+      captionEl.textContent = 'Prévision estimée aujourd’hui d’après l’historique (hors temps réel)';
     }
     if (!points || !points.length) {
       const tr = document.createElement('tr');
@@ -441,8 +463,8 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
           const td = document.createElement('td');
           const pData = entry.parkings[key];
           if (pData && Number.isFinite(pData.percentage)) {
-            const availTxt = Number.isFinite(pData.available) ? ` (${pData.available})` : '';
-            td.textContent = `${pData.percentage} %${availTxt}`;
+            const availTxt = Number.isFinite(pData.available) ? ` (${isTodayForecastFallback ? '~' : ''}${pData.available})` : '';
+            td.textContent = `${isTodayForecastFallback ? '~' : ''}${pData.percentage} %${availTxt}`;
           } else {
             td.textContent = '—';
           }
@@ -461,6 +483,14 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
     }
 
     const points = Array.isArray(payload.points) ? payload.points : [];
+    const overlayPts = Array.isArray(payload.todayOverlay?.points) ? payload.todayOverlay.points : [];
+    const isTodayForecastFallback = Boolean(
+      payload.mode === 'realtime'
+      && points.length === 0
+      && overlayPts.length > 0
+      && !payload.errorMessage
+    );
+    const effectivePoints = isTodayForecastFallback ? overlayPts : points;
     const dark = isDarkThemeRendered();
     const cardWidth = chartCard.getBoundingClientRect().width || 720;
     const width = Math.max(320, Math.min(920, Math.round(cardWidth - 20)));
@@ -545,7 +575,7 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
     // Prepare series
     const fullSeries = allKeys.map((key) => {
       const seriesPoints = [];
-      for (const pt of points) {
+      for (const pt of effectivePoints) {
         const pData = pt.parkings?.[key];
         if (!pData || !Number.isFinite(pData.percentage)) {
           continue;
@@ -578,7 +608,7 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
       return `${buildSmoothCurvePath(upperCoords, { moveCommand: true })} ${buildSmoothCurvePath(lowerCoords, { moveCommand: false })} Z`;
     }
 
-    if (!points.length) {
+    if (!effectivePoints.length) {
       const msg = payload.errorMessage || 'Aucune donnée enregistrée pour cette date.';
       const centerX = pad.left + (plotW / 2);
       const centerY = yForPct(62.5);
@@ -609,8 +639,7 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
       nodes.push(emptyTxt);
     } else {
       // Optional realtime overlays: typical P25-P75 band/baseline & intraday nowcast projection to 23h59
-      const overlayPts = Array.isArray(payload.todayOverlay?.points) ? payload.todayOverlay.points : [];
-      if (payload.mode === 'realtime' && overlayPts.length > 0) {
+      if (payload.mode === 'realtime' && !isTodayForecastFallback && overlayPts.length > 0) {
         for (const serie of renderedSeries) {
           const color = getCurveColor(serie.key, dark);
           const ovSeries = [];
@@ -681,8 +710,12 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
         }
       }
 
-      // Prediction mode P25-P75 confidence band when a single parking curve is focused/isolated
-      if (payload.mode === 'prediction' && renderedSeries.length === 1 && renderedSeries[0].points.length >= 2) {
+      // Prediction mode (or today forecast fallback) P25-P75 confidence band when a single parking curve is focused/isolated
+      if (
+        (payload.mode === 'prediction' || (isTodayForecastFallback && payload.showTypicalBand))
+        && renderedSeries.length === 1
+        && renderedSeries[0].points.length >= 2
+      ) {
         const onlySerie = renderedSeries[0];
         const bandD = buildBandPath(onlySerie.points);
         if (bandD) {
@@ -705,14 +738,31 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
           x: xForMinute(pt.minuteOfDay),
           y: yForPct(pt.percentage)
         }));
-        nodes.push(svgEl('path', {
+        const pathAttrs = {
           d: buildSmoothCurvePath(coords),
           fill: 'none',
           stroke: color,
-          'stroke-width': 2.6,
+          'stroke-width': isTodayForecastFallback ? 2.2 : 2.6,
           'stroke-linecap': 'round',
           'stroke-linejoin': 'round'
-        }));
+        };
+        if (isTodayForecastFallback) {
+          pathAttrs['stroke-dasharray'] = '5 4';
+          pathAttrs['stroke-opacity'] = 0.85;
+        }
+        nodes.push(svgEl('path', pathAttrs));
+      }
+
+      if (isTodayForecastFallback) {
+        const badgeLbl = svgEl('text', {
+          x: pad.left + 8,
+          y: pad.top + 13,
+          fill: textFill,
+          'font-size': isCompact ? 10.5 : 11.5,
+          'font-weight': 600
+        });
+        badgeLbl.textContent = 'Prévision estimée · hors temps réel';
+        nodes.push(badgeLbl);
       }
     }
 
@@ -735,9 +785,9 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
     }
 
     svg.replaceChildren(...nodes);
-    renderLegend(fullSeries);
-    renderInsight(fullSeries, payload);
-    renderDataTable(points, payload.errorMessage);
+    renderLegend(fullSeries, { isTodayForecastFallback, parisNowMinute: payload.parisNowMinute });
+    renderInsight(fullSeries, { ...payload, isTodayForecastFallback });
+    renderDataTable(effectivePoints, payload.errorMessage, isTodayForecastFallback);
     hideTooltip();
   }
 

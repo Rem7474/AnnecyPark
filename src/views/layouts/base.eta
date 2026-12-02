@@ -68,11 +68,11 @@
       </nav>
 
       <div class="header-actions">
-        <div class="freshness-pill" id="freshnessPill" data-state="<%= it.snapshot && it.snapshot.stale ? 'stale' : 'live' %>">
+        <div class="freshness-pill" id="freshnessPill" data-state="<%= it.freshness ? it.freshness.state : (it.snapshot && it.snapshot.stale ? 'stale' : 'live') %>">
           <span class="freshness-dot" aria-hidden="true"></span>
-          <span id="freshnessLabel"><%= it.snapshot && it.snapshot.stale ? 'Relevé mémorisé' : 'En direct' %></span>
+          <span id="freshnessLabel"><%= it.freshness ? it.freshness.label : (it.snapshot && it.snapshot.stale ? 'Relevé mémorisé' : 'En direct') %></span>
           <span aria-hidden="true">·</span>
-          <time id="lastUpdateTime" datetime="<%= it.snapshot && it.snapshot.timestamp ? it.snapshot.timestamp : '' %>"><%= it.snapshot && it.snapshot.parisTime ? it.snapshot.parisTime : '--:--:--' %></time>
+          <time id="lastUpdateTime" datetime="<%= it.snapshot && it.snapshot.timestamp ? it.snapshot.timestamp : '' %>"><%= it.freshness ? it.freshness.displayTimeLabel : (it.snapshot && it.snapshot.parisTime ? it.snapshot.parisTime : '--:--:--') %></time>
         </div>
 
         <button type="button" class="theme-toggle" id="themeToggleBtn">
@@ -83,8 +83,8 @@
       </div>
     </div>
 
-    <div class="connection-banner" id="connectionBanner" role="status" aria-live="polite" hidden>
-      <p id="connectionBannerText"></p>
+    <div class="connection-banner" id="connectionBanner" role="status" aria-live="polite" data-state="<%= it.freshness ? it.freshness.state : 'live' %>"<% if (!it.freshness || !it.freshness.bannerText) { %> hidden<% } %>>
+      <p id="connectionBannerText"><%= it.freshness ? it.freshness.bannerText : '' %></p>
       <button type="button" class="btn-inline" id="retryFetchBtn">Actualiser</button>
     </div>
   </header>

@@ -177,6 +177,23 @@ function formatMinutesLabel(minuteOfDay) {
   return `${h}h${m}`;
 }
 
+const frenchShortDateTimeFormatter = new Intl.DateTimeFormat('fr-FR', {
+  timeZone: PARIS_TIME_ZONE,
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23'
+});
+
+function formatFrenchShortDateTime(dateInput) {
+  const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(date.getTime())) {
+    return '--:--:--';
+  }
+  return frenchShortDateTimeFormatter.format(date);
+}
+
 module.exports = {
   PARIS_TIME_ZONE,
   FRENCH_WEEKDAYS,
@@ -188,5 +205,6 @@ module.exports = {
   parisWallClockToIso,
   getUtcIsoNoMs,
   formatFrenchDate,
-  formatMinutesLabel
+  formatMinutesLabel,
+  formatFrenchShortDateTime
 };

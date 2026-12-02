@@ -320,6 +320,11 @@
     font-weight: 600;
   }
 
+  .connection-banner[data-state="offline"] {
+    background: var(--status-critical-bg);
+    color: var(--status-critical-ink);
+  }
+
   .btn-inline {
     padding: 0.3rem 0.7rem;
     border-radius: var(--radius-sm);
