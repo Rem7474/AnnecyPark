@@ -57,6 +57,12 @@ function createDbStore({ sqlitePath, config, holidayService }) {
       PRIMARY KEY (day_key, hour)
     );
 
+    CREATE TABLE IF NOT EXISTS feed_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      available_json TEXT NOT NULL,
+      unchanged_since TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_samples_day_parking ON parking_samples(day_key, parking_key, sampled_at);
     CREATE INDEX IF NOT EXISTS idx_samples_hour_context ON parking_samples(parking_key, hour, weekday, is_school_holiday);
     CREATE INDEX IF NOT EXISTS idx_samples_parking_ts ON parking_samples(parking_key, sampled_at DESC);
@@ -131,6 +137,22 @@ function createDbStore({ sqlitePath, config, holidayService }) {
   `);
 
   const stmtDeleteOldRaw = db.prepare('DELETE FROM parking_samples WHERE day_key < ?');
+
+  const stmtGetFeedState = db.prepare('SELECT available_json, unchanged_since FROM feed_state WHERE id = 1');
+  const stmtSetFeedState = db.prepare(`
+    INSERT OR REPLACE INTO feed_state (id, available_json, unchanged_since) VALUES (1, ?, ?)
+  `);
+
+  function getFeedState() {
+    const row = stmtGetFeedState.get();
+    return row
+      ? { available: JSON.parse(row.available_json), unchangedSince: row.unchanged_since }
+      : null;
+  }
+
+  function setFeedState({ available, unchangedSince }) {
+    stmtSetFeedState.run(JSON.stringify(available), unchangedSince);
+  }
 
   function shouldPersistSample(nowMs = Date.now()) {
     const row = stmtLastSampledAt.get();
@@ -510,6 +532,8 @@ function createDbStore({ sqlitePath, config, holidayService }) {
 
   return {
     db,
+    getFeedState,
+    setFeedState,
     shouldPersistSample,
     isSuspiciousZeroDrop,
     persistSnapshot,

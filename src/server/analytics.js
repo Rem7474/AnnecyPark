@@ -987,7 +987,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     if (isTodayNowcast) {
       for (const meta of PARKINGS_LIST) {
         const liveEntry = options.liveParkings[meta.key];
-        const livePct = (liveEntry && liveEntry.status !== 'error' && Number.isFinite(Number(liveEntry.percentage)))
+        const livePct = (liveEntry && !liveEntry.frozen && liveEntry.status !== 'error' && Number.isFinite(Number(liveEntry.percentage)))
           ? Number(liveEntry.percentage)
           : null;
         if (livePct === null) {

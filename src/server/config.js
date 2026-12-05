@@ -76,6 +76,7 @@ function getConfig(overrides = {}) {
     weatherApiUrl: overrides.weatherApiUrl ?? process.env.WEATHER_API_URL ?? 'https://api.open-meteo.com/v1/forecast?latitude=45.901&longitude=6.126&hourly=temperature_2m,precipitation,weather_code&past_days=2&forecast_days=7&timezone=Europe%2FParis',
     weatherRefreshIntervalMs: overrides.weatherRefreshIntervalMs ?? (60 * 60 * 1000),
     weatherFetchTimeoutMs: overrides.weatherFetchTimeoutMs ?? 4500,
+    frozenFeedThresholdMs: overrides.frozenFeedThresholdMs ?? (2 * 60 * 60 * 1000),
     retentionRawDays: 90,
     occupiedWarningThreshold: 10,
     suspiciousZeroDropThresholdPoints: 20,

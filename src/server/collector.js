@@ -28,9 +28,13 @@ function computeSnapshotFreshness(snapshot, now = new Date()) {
   const state = isOutageProlonged ? 'offline' : (anyStale ? 'stale' : 'live');
   const label = isOutageProlonged ? 'Source indisponible' : (anyStale ? 'Relevé mémorisé' : 'En direct');
 
+  const isFrozen = Boolean(allStale && parkings.some((p) => p?.frozen));
+
   let bannerText = '';
   if (anyStale) {
-    if (isOutageProlonged) {
+    if (isFrozen) {
+      bannerText = `Flux Annecy Mobilités figé depuis ${displayTimeLabel} — les places en direct ne sont pas fiables.`;
+    } else if (isOutageProlonged) {
       bannerText = hasTimestamp
         ? `API Annecy Mobilités indisponible (dernier relevé : ${displayTimeLabel}) — les places en direct ne sont pas actualisées.`
         : 'API Annecy Mobilités indisponible — aucune donnée temps réel disponible pour le moment.';
@@ -197,6 +201,37 @@ function createCollector({ config, dbStore, fetcher = fetch }) {
     }
   }
 
+  // The upstream payload carries no timestamp: a feed that answers 200 with the
+  // exact same counts for hours is the only sign that it stopped updating.
+  // Returns the ISO date of the last change once the feed is considered frozen.
+  function detectFrozenFeed(entries, now) {
+    const fresh = entries.filter(([, dto]) => !dto.stale);
+    if (!fresh.length) {
+      return null;
+    }
+
+    try {
+      const state = dbStore.getFeedState();
+      const changed = !state || fresh.some(([key, dto]) => state.available[key] !== dto.available);
+      if (changed) {
+        dbStore.setFeedState({
+          available: {
+            ...state?.available,
+            ...Object.fromEntries(fresh.map(([key, dto]) => [key, dto.available]))
+          },
+          unchangedSince: getUtcIsoNoMs(now)
+        });
+        return null;
+      }
+
+      const unchangedMs = now.getTime() - new Date(state.unchangedSince).getTime();
+      return unchangedMs >= config.frozenFeedThresholdMs ? state.unchangedSince : null;
+    } catch (error) {
+      console.error('Failed to check feed freshness:', error.message);
+      return null;
+    }
+  }
+
   function hydrateFromDb() {
     if (latestSnapshotCache) {
       return;
@@ -225,6 +260,19 @@ function createCollector({ config, dbStore, fetcher = fetch }) {
       })
     );
 
+    const frozenSince = detectFrozenFeed(entries, now);
+    if (frozenSince) {
+      const frozenLabel = getParisParts(frozenSince).timeLabel;
+      for (const [, dto] of entries) {
+        Object.assign(dto, {
+          stale: true,
+          frozen: true,
+          staleReason: 'Flux Annecy Mobilités figé',
+          lastUpdate: frozenLabel
+        });
+      }
+    }
+
     const snapshot = Object.fromEntries(entries);
     const anyFresh = entries.some(([, dto]) => !dto.stale);
     const anyStale = entries.some(([, dto]) => dto.stale);
@@ -235,6 +283,12 @@ function createCollector({ config, dbStore, fetcher = fetch }) {
         timestamp,
         parisTime: paris.timeLabel,
         stale: anyStale
+      };
+    } else if (frozenSince) {
+      latestMeta = {
+        timestamp: frozenSince,
+        parisTime: getParisParts(frozenSince).timeLabel,
+        stale: true
       };
     } else if (!latestMeta.timestamp) {
       latestMeta = {
