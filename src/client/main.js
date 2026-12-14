@@ -384,29 +384,23 @@ function updateParkingDomNodes(payload) {
   // Update typical comparison cards if present
   const compContainer = document.getElementById('comparisonContainer');
   if (compContainer && payload.typical?.byParking) {
-    const isHoliday = Boolean(payload.holidayContext?.isHoliday);
+    const activeLevel = Number(payload.holidayContext?.tensionLevel ?? 0);
     compContainer.querySelectorAll('.comparison-card[data-parking-key]').forEach((card) => {
       const stat = payload.typical.byParking[card.dataset.parkingKey];
       if (!stat) {
         return;
       }
-      const vacEl = card.querySelector('[data-field="vac"]');
-      const nonVacEl = card.querySelector('[data-field="nonvac"]');
-      if (vacEl) {
-        vacEl.textContent = stat.schoolHoliday
-          ? `${stat.schoolHoliday.avgAvailability} % (${stat.schoolHoliday.sampleCount} ${stat.schoolHoliday.sampleCount > 1 ? 'relevés' : 'relevé'})`
-          : 'Données en collecte';
-      }
-      if (nonVacEl) {
-        nonVacEl.textContent = stat.nonHoliday
-          ? `${stat.nonHoliday.avgAvailability} % (${stat.nonHoliday.sampleCount} ${stat.nonHoliday.sampleCount > 1 ? 'relevés' : 'relevé'})`
-          : 'Données en collecte';
-      }
-      const rows = card.querySelectorAll('.comparison-row');
-      if (rows.length >= 2) {
-        rows[0].classList.toggle('is-active-context', isHoliday);
-        rows[1].classList.toggle('is-active-context', !isHoliday);
-      }
+      card.querySelectorAll('.comparison-row[data-level]').forEach((row) => {
+        const level = Number(row.dataset.level);
+        const valEl = row.querySelector('.comparison-val');
+        const entry = stat.byLevel ? stat.byLevel[level] : null;
+        if (valEl) {
+          valEl.textContent = entry
+            ? `${entry.avgAvailability} % (${entry.sampleCount} ${entry.sampleCount > 1 ? 'relevés' : 'relevé'})`
+            : 'Données en collecte';
+        }
+        row.classList.toggle('is-active-context', level === activeLevel);
+      });
     });
   }
 }

@@ -21,6 +21,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
       weekday INTEGER NOT NULL,
       hour INTEGER NOT NULL,
       is_school_holiday INTEGER NOT NULL,
+      tension_level INTEGER,
       holiday_label TEXT,
       parking_key TEXT NOT NULL,
       parking_name TEXT NOT NULL,
@@ -36,6 +37,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
       weekday INTEGER NOT NULL,
       hour INTEGER NOT NULL,
       is_school_holiday INTEGER NOT NULL,
+      tension_level INTEGER,
       parking_key TEXT NOT NULL,
       avg_available REAL NOT NULL,
       avg_percentage REAL NOT NULL,
@@ -75,6 +77,51 @@ function createDbStore({ sqlitePath, config, holidayService }) {
     CREATE INDEX IF NOT EXISTS idx_weather_day ON weather_hourly(day_key, hour);
   `);
 
+  // Migration: niveau de tension touristique (0-3), calculé à partir des 3 zones scolaires.
+  for (const table of ['parking_samples', 'parking_samples_15m']) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!cols.some((c) => c.name === 'tension_level')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN tension_level INTEGER`);
+    }
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_samples_weekday_tension ON parking_samples(weekday, tension_level, parking_key, sampled_at);
+    CREATE INDEX IF NOT EXISTS idx_samples15_weekday_tension ON parking_samples_15m(weekday, tension_level, parking_key, day_key, slot_15m);
+  `);
+
+  /**
+   * Renseigne tension_level pour les lignes historiques (NULL) à partir de leur day_key.
+   * Si le calendrier ne couvre pas le jour, l'ancien indicateur Zone A (is_school_holiday=1) devient le niveau 2.
+   */
+  function backfillTensionLevels() {
+    if (!holidayService) {
+      return { updatedDays: 0 };
+    }
+    const dayKeys = db.prepare(`
+      SELECT day_key FROM parking_samples WHERE tension_level IS NULL
+      UNION
+      SELECT day_key FROM parking_samples_15m WHERE tension_level IS NULL
+    `).all().map((r) => r.day_key);
+
+    const updates = ['parking_samples', 'parking_samples_15m'].map((table) => db.prepare(`
+      UPDATE ${table}
+      SET tension_level = CASE WHEN ? > 0 THEN ? WHEN is_school_holiday = 1 THEN 2 ELSE 0 END
+      WHERE day_key = ? AND tension_level IS NULL
+    `));
+
+    db.transaction(() => {
+      for (const dayKey of dayKeys) {
+        const level = holidayService.getHolidayInfo(dayKey).tensionLevel || 0;
+        for (const stmt of updates) {
+          stmt.run(level, level, dayKey);
+        }
+      }
+    })();
+    return { updatedDays: dayKeys.length };
+  }
+
+  backfillTensionLevels();
+
   const stmtLastSampledAt = db.prepare(`
     SELECT MAX(sampled_at) AS last_sampled_at
     FROM parking_samples
@@ -95,6 +142,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
       weekday,
       hour,
       is_school_holiday,
+      tension_level,
       holiday_label,
       parking_key,
       parking_name,
@@ -102,7 +150,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
       occupied,
       max_capacity,
       availability_percentage
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const stmtAllForCleanup = db.prepare(`
@@ -114,7 +162,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
   const stmtDeleteById = db.prepare('DELETE FROM parking_samples WHERE id = ?');
 
   const stmtOldSamples = db.prepare(`
-    SELECT sampled_at, is_school_holiday, parking_key, available, availability_percentage
+    SELECT sampled_at, is_school_holiday, tension_level, parking_key, available, availability_percentage
     FROM parking_samples
     WHERE day_key < ?
     ORDER BY sampled_at ASC
@@ -127,13 +175,14 @@ function createDbStore({ sqlitePath, config, holidayService }) {
       weekday,
       hour,
       is_school_holiday,
+      tension_level,
       parking_key,
       avg_available,
       avg_percentage,
       min_percentage,
       max_percentage,
       sample_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const stmtDeleteOldRaw = db.prepare('DELETE FROM parking_samples WHERE day_key < ?');
@@ -194,6 +243,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
         row.weekday,
         row.hour,
         row.isHoliday,
+        row.tensionLevel,
         row.holidayLabel,
         row.parkingKey,
         row.parkingName,
@@ -251,7 +301,8 @@ function createDbStore({ sqlitePath, config, holidayService }) {
         dayKey: paris.dayKey,
         weekday: paris.weekday,
         hour: paris.hour,
-        isHoliday: holiday.isHoliday ? 1 : 0,
+        isHoliday: holiday.isZoneAHoliday ? 1 : 0,
+        tensionLevel: holiday.tensionLevel,
         holidayLabel: holiday.label,
         parkingKey,
         parkingName: parkingData.name,
@@ -354,6 +405,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
           weekday: paris.weekday,
           hour: paris.hour,
           isHoliday: row.is_school_holiday ? 1 : 0,
+          tensionLevel: row.tension_level ?? (row.is_school_holiday ? 2 : 0),
           parkingKey: row.parking_key,
           sumAvailable: 0,
           sumPct: 0,
@@ -377,6 +429,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
         b.weekday,
         b.hour,
         b.isHoliday,
+        b.tensionLevel,
         b.parkingKey,
         Math.round((b.sumAvailable / b.count) * 10) / 10,
         Math.round((b.sumPct / b.count) * 10) / 10,
@@ -537,6 +590,7 @@ function createDbStore({ sqlitePath, config, holidayService }) {
     shouldPersistSample,
     isSuspiciousZeroDrop,
     persistSnapshot,
+    backfillTensionLevels,
     cleanupHistoricalAnomalies,
     rollupAndPruneOldSamples,
     getLatestPersistedSnapshot,

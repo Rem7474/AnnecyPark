@@ -10,7 +10,7 @@
       <span class="summary-sub" id="totalSummarySub"><%= it.totalSummarySub || `places libres sur ${it.totalCapacity}` %></span>
     </div>
     <div class="summary-context">
-      <span class="context-pill" data-holiday="<%= it.holidayContext.isHoliday || it.holidayContext.isPublicHoliday ? '1' : '0' %>"><%= it.holidayContext.contextLabel %></span>
+      <span class="context-pill" data-holiday="<%= it.holidayContext.isHoliday || it.holidayContext.isPublicHoliday ? '1' : '0' %>" data-tension="<%= it.holidayContext.tensionLevel %>"><%= it.holidayContext.contextLabel %></span>
       <span class="weather-pill" id="weatherPill"<% if (!it.weather) { %> hidden<% } %>><%= it.weather ? it.weather.label : '' %></span>
       <span class="context-date"><%= it.dateShortcuts.formattedToday %></span>
     </div>
@@ -158,19 +158,23 @@
         <div class="comparison-grid" id="comparisonContainer">
           <% it.allParkings.forEach((p) => {
             const stat = it.typical.byParking[p.key];
-            const vac = stat ? stat.schoolHoliday : null;
-            const nonVac = stat ? stat.nonHoliday : null;
+            const levels = [
+              { level: 0, label: 'Hors vacances' },
+              { level: 1, label: 'Vacances hors Zone A' },
+              { level: 2, label: 'Vacances Zone A seule' },
+              { level: 3, label: 'Vacances multi-zones' }
+            ];
           %>
           <article class="comparison-card" data-parking-key="<%= p.key %>">
             <h3><a href="/parking/<%= p.slug %>"><%= p.name %></a></h3>
-            <div class="comparison-row<%= it.holidayContext.isHoliday ? ' is-active-context' : '' %>">
-              <span class="comparison-label">Vacances Zone A</span>
-              <span class="comparison-val" data-field="vac"><%= vac ? `${vac.avgAvailability} % (${vac.sampleCount} ${vac.sampleCount > 1 ? 'relevés' : 'relevé'})` : 'Données en collecte' %></span>
+            <% levels.forEach((lv) => {
+              const v = stat && stat.byLevel ? stat.byLevel[lv.level] : null;
+            %>
+            <div class="comparison-row<%= it.holidayContext.tensionLevel === lv.level ? ' is-active-context' : '' %>" data-level="<%= lv.level %>">
+              <span class="comparison-label"><%= lv.label %></span>
+              <span class="comparison-val" data-field="level-<%= lv.level %>"><%= v ? `${v.avgAvailability} % (${v.sampleCount} ${v.sampleCount > 1 ? 'relevés' : 'relevé'})` : 'Données en collecte' %></span>
             </div>
-            <div class="comparison-row<%= !it.holidayContext.isHoliday ? ' is-active-context' : '' %>">
-              <span class="comparison-label">Hors vacances</span>
-              <span class="comparison-val" data-field="nonvac"><%= nonVac ? `${nonVac.avgAvailability} % (${nonVac.sampleCount} ${nonVac.sampleCount > 1 ? 'relevés' : 'relevé'})` : 'Données en collecte' %></span>
-            </div>
+            <% }) %>
           </article>
           <% }) %>
         </div>

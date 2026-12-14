@@ -151,7 +151,9 @@ describe('HTTP, SSR, SEO, Security & Static Code Hygiene', () => {
       assert.ok(html.includes('google.com/maps/dir'));
       assert.ok(html.includes('waze.com/ul'));
       assert.ok(html.includes('places réservées PMR'));
-      assert.ok(html.includes('Vacances scolaires Zone A (disponibilité moyenne en %)'));
+      for (const label of ['Hors vacances scolaires', 'Vacances scolaires (hors Zone A)', 'Vacances scolaires (Zone A)', 'Vacances scolaires (plusieurs zones)']) {
+        assert.ok(html.includes(`${label} (disponibilité moyenne en %)`), `Missing profile table: ${label}`);
+      }
       if (slug === 'bonlieu') {
         assert.ok(html.includes('4 / 11 bornes EV libres · 1 hors service'));
         assert.ok(html.includes('4 / 11 bornes EV libres (6 occupées · 1 hors service) · Type 2 jusqu’à 22 kW · temps réel NEXTENEO'));

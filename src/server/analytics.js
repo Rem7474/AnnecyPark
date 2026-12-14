@@ -14,6 +14,7 @@ const {
   shiftDayKey
 } = require('./time');
 const { computeWeatherSimilarityWeight } = require('./weather');
+const { TENSION_LABELS } = require('./holidays');
 
 const PREDICTION_BUCKETS = Object.freeze([
   { key: 'weekMinus1', label: 'Semaine -1', offsetWeeks: 1, weight: 0.30 },
@@ -107,6 +108,24 @@ function getCurrentTimeSlotId(parisHour) {
   return match ? match.id : null;
 }
 
+// Niveau de tension touristique (0-3); repli sur l'ancien indicateur Zone A pour les lignes non migrées.
+const TENSION_SQL = 'COALESCE(tension_level, CASE WHEN is_school_holiday = 1 THEN 2 ELSE 0 END)';
+const TENSION_LEVELS = [0, 1, 2, 3];
+
+function mergeTypicalPayloads(payloads) {
+  const valid = payloads.filter(Boolean);
+  if (!valid.length) {
+    return null;
+  }
+  const count = valid.reduce((acc, p) => acc + p.sampleCount, 0);
+  return {
+    avgAvailability: Math.round((valid.reduce((acc, p) => acc + p.avgAvailability * p.sampleCount, 0) / count) * 10) / 10,
+    minAvailability: Math.min(...valid.map((p) => p.minAvailability)),
+    maxAvailability: Math.max(...valid.map((p) => p.maxAvailability)),
+    sampleCount: count
+  };
+}
+
 function createAnalytics({ dbStore, config, holidayService, weatherService = null }) {
   const { db } = dbStore;
   const profileCache = new Map();
@@ -145,7 +164,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
   const stmtTypicalAll = db.prepare(`
     SELECT
       parking_key,
-      is_school_holiday,
+      tension_level,
       ROUND(SUM(sum_pct) * 1.0 / SUM(cnt), 1) AS avg_availability,
       MIN(min_pct) AS min_availability,
       MAX(max_pct) AS max_availability,
@@ -153,7 +172,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     FROM (
       SELECT
         parking_key,
-        is_school_holiday,
+        ${TENSION_SQL} AS tension_level,
         availability_percentage AS sum_pct,
         1 AS cnt,
         availability_percentage AS min_pct,
@@ -165,7 +184,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
 
       SELECT
         parking_key,
-        is_school_holiday,
+        ${TENSION_SQL} AS tension_level,
         avg_percentage * sample_count AS sum_pct,
         sample_count AS cnt,
         min_percentage AS min_pct,
@@ -173,7 +192,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       FROM parking_samples_15m
       WHERE hour = ? AND weekday = ?
     )
-    GROUP BY parking_key, is_school_holiday
+    GROUP BY parking_key, tension_level
   `);
 
   const stmtEtaRegressionAll = db.prepare(`
@@ -187,7 +206,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     SELECT parking_key, day_key, sampled_at, NULL AS slot_15m, availability_percentage
     FROM parking_samples
     WHERE weekday = ?
-      AND is_school_holiday = ?
+      AND ${TENSION_SQL} = ?
       AND day_key <> ?
       AND availability_percentage <= ?
 
@@ -196,7 +215,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     SELECT parking_key, day_key, NULL AS sampled_at, slot_15m, ROUND(avg_percentage, 1) AS availability_percentage
     FROM parking_samples_15m
     WHERE weekday = ?
-      AND is_school_holiday = ?
+      AND ${TENSION_SQL} = ?
       AND day_key <> ?
       AND avg_percentage <= ?
   `);
@@ -205,7 +224,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     SELECT parking_key, day_key, sampled_at, NULL AS slot_15m, availability_percentage
     FROM parking_samples
     WHERE weekday = ?
-      AND is_school_holiday = ?
+      AND ${TENSION_SQL} = ?
       AND day_key <> ?
       AND availability_percentage >= ?
 
@@ -214,7 +233,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     SELECT parking_key, day_key, NULL AS sampled_at, slot_15m, ROUND(avg_percentage, 1) AS availability_percentage
     FROM parking_samples_15m
     WHERE weekday = ?
-      AND is_school_holiday = ?
+      AND ${TENSION_SQL} = ?
       AND day_key <> ?
       AND avg_percentage >= ?
   `);
@@ -225,7 +244,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       SELECT parking_key, day_key
       FROM parking_samples
       WHERE weekday = ?
-        AND is_school_holiday = ?
+        AND ${TENSION_SQL} = ?
         AND day_key <> ?
 
       UNION ALL
@@ -233,7 +252,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       SELECT parking_key, day_key
       FROM parking_samples_15m
       WHERE weekday = ?
-        AND is_school_holiday = ?
+        AND ${TENSION_SQL} = ?
         AND day_key <> ?
     )
     GROUP BY parking_key
@@ -243,33 +262,33 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     SELECT
       weekday,
       hour,
-      is_school_holiday,
+      tension_level,
       ROUND(SUM(sum_pct) * 1.0 / SUM(cnt), 1) AS avg_availability,
       SUM(cnt) AS sample_count
     FROM (
-      SELECT parking_key, weekday, hour, is_school_holiday, availability_percentage AS sum_pct, 1 AS cnt
+      SELECT parking_key, weekday, hour, ${TENSION_SQL} AS tension_level, availability_percentage AS sum_pct, 1 AS cnt
       FROM parking_samples
       WHERE parking_key = ?
 
       UNION ALL
 
-      SELECT parking_key, weekday, hour, is_school_holiday, avg_percentage * sample_count AS sum_pct, sample_count AS cnt
+      SELECT parking_key, weekday, hour, ${TENSION_SQL} AS tension_level, avg_percentage * sample_count AS sum_pct, sample_count AS cnt
       FROM parking_samples_15m
       WHERE parking_key = ?
     )
-    GROUP BY weekday, hour, is_school_holiday
+    GROUP BY weekday, hour, tension_level
   `);
 
   const stmtObservedDaysBefore = db.prepare(`
-    SELECT day_key, weekday, MAX(is_school_holiday) AS is_school_holiday
+    SELECT day_key, weekday, MAX(tension_level) AS tension_level
     FROM (
-      SELECT day_key, weekday, is_school_holiday
+      SELECT day_key, weekday, ${TENSION_SQL} AS tension_level
       FROM parking_samples
       WHERE day_key < ?
 
       UNION
 
-      SELECT day_key, weekday, is_school_holiday
+      SELECT day_key, weekday, ${TENSION_SQL} AS tension_level
       FROM parking_samples_15m
       WHERE day_key < ?
     )
@@ -319,7 +338,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
   function selectComparableDays(targetDayKey) {
     const targetHoliday = holidayService.getHolidayInfo(targetDayKey);
     const targetWeekday = getWeekdayForDayKey(targetDayKey).weekday;
-    const holidayFlag = targetHoliday.isHoliday ? 1 : 0;
+    const targetLevel = targetHoliday.tensionLevel;
     const allBefore = stmtObservedDaysBefore.all(targetDayKey, targetDayKey);
 
     if (!allBefore.length) {
@@ -349,7 +368,18 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       });
       contextMatch = recentPool.some((d) => holidayService.getHolidayInfo(d.day_key).isBridgeDay) ? 'bridge' : 'exact';
     } else {
-      recentPool = allBefore.filter((d) => d.weekday === targetWeekday && d.is_school_holiday === holidayFlag);
+      const sameWeekday = allBefore.filter((d) => d.weekday === targetWeekday);
+      recentPool = sameWeekday.filter((d) => d.tension_level === targetLevel);
+      if (recentPool.length === 0 && sameWeekday.length > 0) {
+        // Historique encore jeune: on retient le niveau de tension le plus proche (à égalité, le plus élevé).
+        const nearest = sameWeekday.reduce((best, d) => {
+          const diff = Math.abs(d.tension_level - targetLevel);
+          const bestDiff = Math.abs(best - targetLevel);
+          return (diff < bestDiff || (diff === bestDiff && d.tension_level > best)) ? d.tension_level : best;
+        }, sameWeekday[0].tension_level);
+        recentPool = sameWeekday.filter((d) => d.tension_level === nearest);
+        contextMatch = 'nearest-tension';
+      }
       seasonalPool = recentPool.filter((d) => d.day_key >= seasonalMin && d.day_key <= seasonalMax);
     }
 
@@ -360,11 +390,11 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
 
     const pickedMap = new Map();
     for (const d of recentPool.slice(0, 12)) {
-      pickedMap.set(d.day_key, { dayKey: d.day_key, weekday: d.weekday, isSchoolHoliday: d.is_school_holiday, isSeasonal: false });
+      pickedMap.set(d.day_key, { dayKey: d.day_key, weekday: d.weekday, tensionLevel: d.tension_level, isSchoolHoliday: d.tension_level > 0, isSeasonal: false });
     }
     for (const d of seasonalPool.slice(0, 4)) {
       if (!pickedMap.has(d.day_key)) {
-        pickedMap.set(d.day_key, { dayKey: d.day_key, weekday: d.weekday, isSchoolHoliday: d.is_school_holiday, isSeasonal: true });
+        pickedMap.set(d.day_key, { dayKey: d.day_key, weekday: d.weekday, tensionLevel: d.tension_level, isSchoolHoliday: d.tension_level > 0, isSeasonal: true });
       }
     }
 
@@ -439,6 +469,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       byParking[meta.key] = {
         parkingKey: meta.key,
         name: meta.name,
+        byLevel: { 0: null, 1: null, 2: null, 3: null },
         schoolHoliday: null,
         nonHoliday: null
       };
@@ -455,11 +486,16 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
         maxAvailability: Number(row.max_availability),
         sampleCount: Number(row.sample_count)
       };
-      if (row.is_school_holiday === 1) {
-        target.schoolHoliday = payload;
-      } else {
-        target.nonHoliday = payload;
+      const level = Number(row.tension_level);
+      if (target.byLevel[level] !== undefined) {
+        target.byLevel[level] = payload;
       }
+    }
+
+    for (const entry of Object.values(byParking)) {
+      entry.nonHoliday = entry.byLevel[0];
+      // Agrégat de compatibilité: tout niveau de vacances (au moins une zone).
+      entry.schoolHoliday = mergeTypicalPayloads([entry.byLevel[1], entry.byLevel[2], entry.byLevel[3]]);
     }
 
     return {
@@ -477,6 +513,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       hour,
       weekday,
       context: {
+        byLevel: entry ? entry.byLevel : { 0: null, 1: null, 2: null, 3: null },
         schoolHoliday: entry ? entry.schoolHoliday : null,
         nonHoliday: entry ? entry.nonHoliday : null
       }
@@ -604,7 +641,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     }
 
     // Anomaly score vs typical context average
-    const ctxStats = holiday.isHoliday ? typicalEntry?.schoolHoliday : typicalEntry?.nonHoliday;
+    const ctxStats = typicalEntry?.byLevel?.[holiday.tensionLevel] || null;
     let vsTypical = null;
     if (
       ctxStats
@@ -778,6 +815,8 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       context: {
         weekday,
         isSchoolHoliday: holiday.isHoliday,
+        tensionLevel: holiday.tensionLevel,
+        holidayZones: holiday.zones,
         holidayLabel: holiday.label,
         dayProfileType: holiday.dayProfileType
       }
@@ -792,7 +831,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     const velWindowMs = Math.max(config.tangentWindowMinutes, 20) * 60 * 1000;
     const velStartIso = getUtcIsoNoMs(new Date(now.getTime() - velWindowMs));
     const regCutoffMs = now.getTime() - regWindowMs;
-    const holidayFlag = holiday.isHoliday ? 1 : 0;
+    const holidayFlag = holiday.tensionLevel;
 
     const velocityAllRows = stmtEtaRegressionAll.all(velStartIso, nowIso);
     const belowRows = stmtEtaContextAll.all(
@@ -884,6 +923,8 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       context: {
         weekday: paris.weekday,
         isSchoolHoliday: holiday.isHoliday,
+        tensionLevel: holiday.tensionLevel,
+        holidayZones: holiday.zones,
         holidayLabel: holiday.label,
         dayProfileType: holiday.dayProfileType
       },
@@ -1130,6 +1171,9 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
         weekday,
         weekdayLabel,
         isSchoolHoliday: targetHoliday.isHoliday,
+        tensionLevel: targetHoliday.tensionLevel,
+        tensionLabel: targetHoliday.tensionLabel,
+        holidayZones: targetHoliday.zones,
         holidayLabel: targetHoliday.label,
         isPublicHoliday: targetHoliday.isPublicHoliday,
         publicHolidayLabel: targetHoliday.publicHolidayLabel,
@@ -1558,7 +1602,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
     let totalSamples = 0;
 
     for (const row of rows) {
-      const k = `${row.is_school_holiday}|${row.weekday}|${row.hour}`;
+      const k = `${row.tension_level}|${row.weekday}|${row.hour}`;
       byKey.set(k, {
         avgAvailability: Number(row.avg_availability),
         sampleCount: Number(row.sample_count)
@@ -1566,13 +1610,13 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       totalSamples += Number(row.sample_count) || 0;
     }
 
-    function buildTableForContext(holidayFlag) {
+    function buildTableForContext(tensionLevel) {
       return WEEKDAY_ORDER_MON_FIRST.map((wd) => {
         const slots = TIME_SLOTS_PROFILE.map((slot) => {
           let weighted = 0;
           let cnt = 0;
           for (const h of slot.hours) {
-            const entry = byKey.get(`${holidayFlag}|${wd.weekday}|${h}`);
+            const entry = byKey.get(`${tensionLevel}|${wd.weekday}|${h}`);
             if (entry) {
               weighted += entry.avgAvailability * entry.sampleCount;
               cnt += entry.sampleCount;
@@ -1614,7 +1658,7 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
           if (!weekdayFilterFn(wd)) {
             continue;
           }
-          for (const hf of [0, 1]) {
+          for (const hf of TENSION_LEVELS) {
             const entry = byKey.get(`${hf}|${wd}|${hour}`);
             if (entry) {
               sum += entry.avgAvailability * entry.sampleCount;
@@ -1650,8 +1694,13 @@ function createAnalytics({ dbStore, config, holidayService, weatherService = nul
       totalSamples,
       hasData: totalSamples > 0,
       slotsHeader: TIME_SLOTS_PROFILE.map((s) => s.label),
+      tablesByLevel: TENSION_LEVELS.map((level) => ({
+        level,
+        label: TENSION_LABELS[level],
+        table: buildTableForContext(level)
+      })),
       nonHolidayTable: buildTableForContext(0),
-      schoolHolidayTable: buildTableForContext(1),
+      schoolHolidayTable: buildTableForContext(2),
       peakSaturationHours: overall.peakHours,
       quietestHours: overall.quietHours,
       weekdayPeaks: weekdayOnly.peakHours,

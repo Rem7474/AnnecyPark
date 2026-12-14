@@ -199,10 +199,11 @@
       </div>
       <% } %>
 
-      <h3>Hors vacances scolaires (disponibilité moyenne en %)</h3>
-      <div tabindex="0" role="region" aria-labelledby="nonHolidayProfileCaption" class="table-wrapper">
+      <% it.profile.tablesByLevel.forEach((ctx, idx) => { %>
+      <h3<%= idx > 0 ? ' class="profile-subheading"' : '' %>><%= ctx.label %> (disponibilité moyenne en %)</h3>
+      <div tabindex="0" role="region" aria-labelledby="profileCaption<%= ctx.level %>" class="table-wrapper">
         <table class="data-table profile-table">
-          <caption id="nonHolidayProfileCaption" class="sr-only">Taux moyen de places libres hors vacances par jour et créneau</caption>
+          <caption id="profileCaption<%= ctx.level %>" class="sr-only">Taux moyen de places libres — <%= ctx.label %> — par jour et créneau</caption>
           <thead>
             <tr>
               <th scope="col">Jour</th>
@@ -212,42 +213,18 @@
             </tr>
           </thead>
           <tbody>
-            <% it.profile.nonHolidayTable.forEach((row) => { %>
+            <% ctx.table.forEach((row) => { %>
             <tr>
               <th scope="row"><%= row.label %></th>
               <% row.slots.forEach((slot) => { %>
-              <td data-heat-tier="<%= slot.tier || 'none' %>"<% if (!it.holidayContext.isHoliday && row.weekday === it.paris.weekday && slot.id === it.currentSlotId) { %> data-current-slot="1"<% } %>><%= slot.avgAvailability !== null ? `${slot.avgAvailability} %` : '—' %></td>
+              <td data-heat-tier="<%= slot.tier || 'none' %>"<% if (it.holidayContext.tensionLevel === ctx.level && row.weekday === it.paris.weekday && slot.id === it.currentSlotId) { %> data-current-slot="1"<% } %>><%= slot.avgAvailability !== null ? `${slot.avgAvailability} %` : '—' %></td>
               <% }) %>
             </tr>
             <% }) %>
           </tbody>
         </table>
       </div>
-
-      <h3 class="profile-subheading">Vacances scolaires Zone A (disponibilité moyenne en %)</h3>
-      <div tabindex="0" role="region" aria-labelledby="holidayProfileCaption" class="table-wrapper">
-        <table class="data-table profile-table">
-          <caption id="holidayProfileCaption" class="sr-only">Taux moyen de places libres en vacances scolaires Zone A par jour et créneau</caption>
-          <thead>
-            <tr>
-              <th scope="col">Jour</th>
-              <% it.profile.slotsHeader.forEach((slotLabel) => { %>
-              <th scope="col"><%= slotLabel %></th>
-              <% }) %>
-            </tr>
-          </thead>
-          <tbody>
-            <% it.profile.schoolHolidayTable.forEach((row) => { %>
-            <tr>
-              <th scope="row"><%= row.label %></th>
-              <% row.slots.forEach((slot) => { %>
-              <td data-heat-tier="<%= slot.tier || 'none' %>"<% if (it.holidayContext.isHoliday && row.weekday === it.paris.weekday && slot.id === it.currentSlotId) { %> data-current-slot="1"<% } %>><%= slot.avgAvailability !== null ? `${slot.avgAvailability} %` : '—' %></td>
-              <% }) %>
-            </tr>
-            <% }) %>
-          </tbody>
-        </table>
-      </div>
+      <% }) %>
     <% } else { %>
       <p class="panel-note">Le profil hebdomadaire détaillé se remplit automatiquement au fil de la collecte des relevés.</p>
     <% } %>

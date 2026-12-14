@@ -13,7 +13,7 @@ const HOME_FAQS = Object.freeze([
   },
   {
     question: 'Comment sont calculées les prévisions d’affluence et de saturation ?',
-    answer: 'Les prévisions croisent les 5 dernières semaines du même jour de la semaine avec la même période de l’année précédente, en séparant strictement les périodes de vacances scolaires de la Zone A (Académie de Grenoble) et les périodes hors vacances.'
+    answer: 'Les prévisions croisent les 5 dernières semaines du même jour de la semaine avec la même période de l’année précédente, en séparant les jours selon un niveau de tension touristique calculé sur les trois zones scolaires A, B et C : hors vacances, une seule zone hors A en vacances, Zone A seule, ou plusieurs zones en vacances en même temps (été, chevauchements). Les touristes d’Annecy viennent de toute la France, pas seulement de la Zone A.'
   }
 ]);
 

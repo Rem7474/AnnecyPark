@@ -401,7 +401,7 @@ export function createChartController({ parkingsMeta, focusedParkingKey = null }
 
     const prefixParts = [];
     if (mode === 'prediction') {
-      prefixParts.push(`Prévision (${context?.contextLabel || 'Zone A'})`);
+      prefixParts.push(`Prévision (${context?.contextLabel || 'vacances scolaires'})`);
       if (lastRenderPayload.weather?.label) {
         prefixParts.push(lastRenderPayload.weather.label);
       }
