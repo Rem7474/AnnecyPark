@@ -1,6 +1,6 @@
 {
   "name": "parking-dashboard-annecy",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Disponibilité en temps réel des parkings du centre-ville d'Annecy, prévisions et itinéraires",
   "main": "server.js",
   "engines": {
